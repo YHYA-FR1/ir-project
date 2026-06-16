@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from retrieval.base import BaseRetriever, Retriever
 from retrieval.stub_retriever import StubRetriever
-from search_engine.search_service import SearchEngine
+from search_engine.search_service import (
+    EmptyRegistryError,
+    InvalidRetrieverError,
+    RetrieverNotFoundError,
+    SearchEngine,
+)
 from utils.schemas import Document, SearchResult
 
 
@@ -51,6 +56,32 @@ def validate_search_engine_wiring() -> None:
     validate_retriever_contract(retriever)
 
 
+def validate_search_engine_registry() -> None:
+    """Verify dynamic registration and router error handling."""
+    engine = SearchEngine()
+    try:
+        engine.search("registry check")
+    except EmptyRegistryError:
+        pass
+    else:
+        raise ValueError("SearchEngine must raise EmptyRegistryError on empty registry")
+
+    engine.register("tfidf", StubRetriever(model_name="tfidf"))
+    try:
+        engine.search("registry check", model="bm25")
+    except RetrieverNotFoundError:
+        pass
+    else:
+        raise ValueError("SearchEngine must raise RetrieverNotFoundError for unknown model")
+
+    try:
+        engine.register("", StubRetriever(model_name="tfidf"))
+    except InvalidRetrieverError:
+        pass
+    else:
+        raise ValueError("SearchEngine must raise InvalidRetrieverError for empty name")
+
+
 def validate_all_contracts() -> None:
     """Run all day-1 contract checks."""
     doc = example_document()
@@ -64,3 +95,4 @@ def validate_all_contracts() -> None:
 
     validate_retriever_contract(StubRetriever(model_name="tfidf"))
     validate_search_engine_wiring()
+    validate_search_engine_registry()

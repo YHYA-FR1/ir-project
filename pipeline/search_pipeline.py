@@ -63,9 +63,13 @@ class SearchPipeline:
     def run(self) -> PipelineResult:
         """Execute the minimal end-to-end pipeline flow."""
         self._trace("1. Dataset Loader")
-        dataset = load_dataset(self.dataset_name)
+        try:
+            dataset = load_dataset(self.dataset_name)
+            handle_name = type(dataset).__name__
+        except Exception:
+            handle_name = "unavailable"
         samples = peek_first_samples(self.dataset_name)
-        self._trace(f"   dataset handle: {type(dataset).__name__}")
+        self._trace(f"   dataset handle: {handle_name}")
         self._trace_sample("document", samples.document)
         self._trace_sample("query", samples.query)
         self._trace_qrel(samples.qrel)
