@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from evaluation.evaluation_service import EvaluationService
+from ranking.base_ranker import Ranker as RankingRanker
+from ranking.ranking_service import RankingService
+from ranking.score_ranker import ScoreRanker
 from retrieval.base import BaseRetriever, Retriever
 from retrieval.stub_retriever import StubRetriever
 from search_engine.search_service import (
@@ -10,7 +14,7 @@ from search_engine.search_service import (
     RetrieverNotFoundError,
     SearchEngine,
 )
-from utils.schemas import Document, SearchResult
+from utils.schemas import Document, Qrels, SearchResult
 
 
 def example_document() -> Document:
@@ -82,6 +86,64 @@ def validate_search_engine_registry() -> None:
         raise ValueError("SearchEngine must raise InvalidRetrieverError for empty name")
 
 
+def validate_ranking_contract() -> None:
+    """Verify ranking service assigns stable ranks without mutating input."""
+    raw = [
+        SearchResult(doc_id="doc_b", score=2.0, rank=99, model="tfidf"),
+        SearchResult(doc_id="doc_a", score=3.0, rank=99, model="tfidf"),
+        SearchResult(doc_id="doc_c", score=2.0, rank=99, model="tfidf"),
+    ]
+    original_ranks = [result.rank for result in raw]
+
+    ranker = ScoreRanker()
+    if not isinstance(ranker, RankingRanker):
+        raise TypeError("ScoreRanker must satisfy Ranker protocol")
+
+    ranked = RankingService(ranker=ranker).rank(raw)
+
+    if original_ranks != [99, 99, 99]:
+        raise ValueError("Ranking must not mutate input results in place")
+
+    if not ranked:
+        raise ValueError("Ranking must return results for non-empty input")
+
+    if ranked[0].doc_id != "doc_a" or ranked[0].rank != 1:
+        raise ValueError("Ranking must order by descending score")
+
+    if ranked[1].doc_id != "doc_b" or ranked[2].doc_id != "doc_c":
+        raise ValueError("Tied scores must break deterministically by doc_id")
+
+    if RankingService(ranker=ranker).rank([]) != []:
+        raise ValueError("Ranking must handle empty input safely")
+
+
+def validate_evaluation_contract() -> None:
+    """Verify evaluation service computes deterministic metric outputs."""
+    run_results = {
+        "q1": [
+            SearchResult(doc_id="doc_a", score=3.0, rank=1, model="tfidf"),
+            SearchResult(doc_id="doc_b", score=2.0, rank=2, model="tfidf"),
+        ]
+    }
+    qrels: Qrels = {"q1": {"doc_a": 1, "doc_d": 1}}
+
+    service = EvaluationService()
+    metrics = service.evaluate(run_results, qrels, k=2)
+
+    expected_keys = {"precision_at_k", "recall_at_k", "map_at_k", "ndcg_at_k"}
+    if set(metrics.keys()) != expected_keys:
+        raise ValueError(f"Evaluation must return keys {expected_keys}")
+
+    if metrics["precision_at_k"] != 0.5:
+        raise ValueError("Precision@K contract check failed")
+
+    if metrics["recall_at_k"] != 0.5:
+        raise ValueError("Recall@K contract check failed")
+
+    if service.evaluate({}, {}, k=10)["precision_at_k"] != 0.0:
+        raise ValueError("Evaluation must handle empty inputs safely")
+
+
 def validate_all_contracts() -> None:
     """Run all day-1 contract checks."""
     doc = example_document()
@@ -96,3 +158,5 @@ def validate_all_contracts() -> None:
     validate_retriever_contract(StubRetriever(model_name="tfidf"))
     validate_search_engine_wiring()
     validate_search_engine_registry()
+    validate_ranking_contract()
+    validate_evaluation_contract()

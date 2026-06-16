@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import config
+from evaluation.evaluation_service import EvaluationService
 from pipeline.search_pipeline import SearchPipeline, create_default_pipeline
+from ranking.ranking_service import RankingService
+from ranking.score_ranker import ScoreRanker
 from retrieval.stub_retriever import StubRetriever
 from search_engine.search_service import SearchEngine
 from utils.contract_validation import validate_all_contracts
@@ -24,6 +27,46 @@ def demo_search_engine_router() -> None:
         )
 
 
+def demo_ranking_service() -> None:
+    """Minimal sanity check for the ranking service layer."""
+    raw_results = StubRetriever(model_name="tfidf").search("ranking check", top_k=3)
+    # Simulate unsorted retrieval output with incorrect ranks.
+    shuffled = list(reversed(raw_results))
+
+    ranking_service = RankingService(ranker=ScoreRanker())
+    ranked = ranking_service.rank(shuffled)
+
+    print(f"RankingService: {len(ranked)} result(s) ranked")
+    if ranked:
+        first = ranked[0]
+        print(
+            f"  top result: doc_id={first.doc_id}, score={first.score}, "
+            f"rank={first.rank}, model={first.model}"
+        )
+
+
+def demo_evaluation_service() -> None:
+    """Minimal sanity check for the evaluation service layer."""
+    from utils.schemas import SearchResult
+
+    run_results = {
+        "q1": [
+            SearchResult(doc_id="doc_a", score=3.0, rank=1, model="tfidf"),
+            SearchResult(doc_id="doc_b", score=2.0, rank=2, model="tfidf"),
+            SearchResult(doc_id="doc_c", score=1.0, rank=3, model="tfidf"),
+        ]
+    }
+    qrels = {
+        "q1": {"doc_a": 1, "doc_b": 0, "doc_d": 1},
+    }
+
+    service = EvaluationService()
+    metrics = service.evaluate(run_results, qrels, k=2)
+    print(f"EvaluationService: {len(metrics)} metric(s) computed")
+    for name, value in metrics.items():
+        print(f"  {name}: {value:.4f}")
+
+
 def main() -> None:
     """Run contract validation and a minimal end-to-end pipeline check."""
     print("IR Project — contract validation")
@@ -33,6 +76,14 @@ def main() -> None:
 
     print("IR Project — SearchEngine router")
     demo_search_engine_router()
+    print()
+
+    print("IR Project — Ranking service")
+    demo_ranking_service()
+    print()
+
+    print("IR Project — Evaluation service")
+    demo_evaluation_service()
     print()
 
     print("IR Project — end-to-end pipeline")

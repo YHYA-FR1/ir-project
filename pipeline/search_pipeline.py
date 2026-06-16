@@ -7,10 +7,11 @@ from typing import Any, Optional, Protocol, runtime_checkable
 
 import config
 from dataset.loader import load_dataset, peek_first_samples
-from evaluation.metrics import Evaluator
+from evaluation.evaluation_service import EvaluationService
 from preprocessing.text_preprocessor import Preprocessor
 from query_refinement.query_refiner import PassthroughQueryRefiner
-from ranking.ranker import Ranker, ScoreRanker
+from ranking.ranking_service import RankingService
+from ranking.score_ranker import ScoreRanker
 from retrieval.base import BaseRetriever
 from retrieval.stub_retriever import StubRetriever
 from search_engine.search_service import SearchEngine
@@ -54,8 +55,8 @@ class SearchPipeline:
     preprocessor: Preprocessor
     query_refiner: Any
     search_engine: SearchEngine
-    evaluator: Evaluator
-    ranker: Ranker
+    ranking_service: RankingService
+    evaluator: EvaluationService
     model: str = config.MODEL_NAMES["tfidf"]
     top_k: int = config.DEFAULT_TOP_K
     dataset_name: str = config.DATASET_NAME
@@ -96,8 +97,13 @@ class SearchPipeline:
         self._trace(f"   retrieved: {len(search_results)} result(s)")
 
         self._trace("5. Ranking")
-        ranked_results = self.ranker.rank(search_results)
+        ranked_results = self.ranking_service.rank(search_results)
         self._trace(f"   ranked: {len(ranked_results)} result(s)")
+        if ranked_results:
+            top = ranked_results[0]
+            self._trace(
+                f"   top: doc_id={top.doc_id}, score={top.score}, rank={top.rank}"
+            )
 
         self._trace("6. Evaluation")
         run_results = self._build_run_results(samples.query, ranked_results)
@@ -157,7 +163,7 @@ def create_default_pipeline(
     top_k: int = config.DEFAULT_TOP_K,
 ) -> SearchPipeline:
     """Build a pipeline wired with placeholder services for sanity checks."""
-    from evaluation.metrics import StubMetricsEvaluator
+    from evaluation.evaluation_service import create_evaluation_service
     from preprocessing.text_preprocessor import PlaceholderTextPreprocessor
 
     retriever: BaseRetriever = StubRetriever(model_name=model)
@@ -167,8 +173,8 @@ def create_default_pipeline(
         preprocessor=PlaceholderTextPreprocessor(),
         query_refiner=PassthroughQueryRefiner(),
         search_engine=search_engine,
-        evaluator=StubMetricsEvaluator(),
-        ranker=ScoreRanker(),
+        ranking_service=RankingService(ranker=ScoreRanker()),
+        evaluator=create_evaluation_service(),
         model=model,
         top_k=top_k,
     )
