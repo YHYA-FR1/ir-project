@@ -4,5 +4,6 @@ scikit-learn
 rank-bm25
 sentence-transformers
 streamlit
+nltk
 pytest
 nltk
