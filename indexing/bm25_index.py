@@ -1,28 +1,81 @@
-"""BM25 index stub."""
+"""BM25 index backed by rank_bm25.BM25Okapi."""
 
 from __future__ import annotations
 
+import pickle
 from pathlib import Path
 
+from rank_bm25 import BM25Okapi
+
+import config
 from indexing.base_index import BaseIndexer
 from utils.schemas import Document, Tokens
 
 
 class BM25Index(BaseIndexer):
-    """Stub BM25 index. Implementation pending."""
+    """BM25 index that scores tokenized documents against tokenized queries."""
+
+    def __init__(
+        self,
+        k1: float | None = None,
+        b: float | None = None,
+    ) -> None:
+        self._k1 = k1 if k1 is not None else config.BM25_PARAMS["k1"]
+        self._b = b if b is not None else config.BM25_PARAMS["b"]
+        self._doc_ids: list[str] = []
+        self._bm25: BM25Okapi | None = None
+
+    @property
+    def doc_ids(self) -> list[str]:
+        """Return indexed document identifiers in corpus order."""
+        return list(self._doc_ids)
 
     def build(self, documents: list[Document], tokenized_docs: list[Tokens]) -> None:
-        """Build the BM25 index from documents."""
-        raise NotImplementedError("BM25 indexing is not implemented yet.")
+        """Build the BM25 index from documents and their tokenized representations."""
+        if len(documents) != len(tokenized_docs):
+            raise ValueError(
+                "documents and tokenized_docs must have the same length: "
+                f"{len(documents)} != {len(tokenized_docs)}"
+            )
+        if not documents:
+            self._doc_ids = []
+            self._bm25 = None
+            return
 
-    def save(self, path: Path) -> None:
-        """Persist the BM25 index to disk."""
-        raise NotImplementedError("BM25 index save is not implemented yet.")
-
-    def load(self, path: Path) -> None:
-        """Load a previously saved BM25 index from disk."""
-        raise NotImplementedError("BM25 index load is not implemented yet.")
+        self._doc_ids = [doc.doc_id for doc in documents]
+        self._bm25 = BM25Okapi(tokenized_docs, k1=self._k1, b=self._b)
 
     def get_scores(self, query_tokens: Tokens) -> dict[str, float]:
         """Return BM25 scores for all indexed documents."""
-        raise NotImplementedError("BM25 scoring is not implemented yet.")
+        if self._bm25 is None or not self._doc_ids:
+            return {}
+
+        raw_scores = self._bm25.get_scores(query_tokens)
+        return {
+            doc_id: float(score)
+            for doc_id, score in zip(self._doc_ids, raw_scores)
+        }
+
+    def save(self, path: Path) -> None:
+        """Persist the BM25 index to disk."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "k1": self._k1,
+            "b": self._b,
+            "doc_ids": self._doc_ids,
+            "bm25": self._bm25,
+        }
+        with path.open("wb") as handle:
+            pickle.dump(payload, handle)
+
+    def load(self, path: Path) -> None:
+        """Load a previously saved BM25 index from disk."""
+        path = Path(path)
+        with path.open("rb") as handle:
+            payload = pickle.load(handle)
+
+        self._k1 = payload["k1"]
+        self._b = payload["b"]
+        self._doc_ids = payload["doc_ids"]
+        self._bm25 = payload["bm25"]
