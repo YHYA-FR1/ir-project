@@ -1,0 +1,64 @@
+# Yahya personal docs — do not commit
+yahya_ir_project_role_spec.md
+YAHYA_RETRIEVAL_STATUS.md
+تقرير حالة المشروع.docx
+
+# Python bytecode / caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Secrets / local env
+.env
+.env.*
+
+# Runtime artifacts (keep directory placeholders)
+data/cache/*
+!data/cache/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/raw/*
+!data/raw/.gitkeep
+models/bm25/*
+!models/bm25/.gitkeep
+models/cache/*
+!models/cache/.gitkeep
+models/embeddings/*
+!models/embeddings/.gitkeep
+models/tfidf/*
+!models/tfidf/.gitkeep
+results/metrics/*
+!results/metrics/.gitkeep
+results/plots/*
+!results/plots/.gitkeep
+results/runs/*
+!results/runs/.gitkeep
+logs/*
+!logs/.gitkeep
+
+# Saved indices / model binaries
+*.pkl
+*.pickle
