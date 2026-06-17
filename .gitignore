@@ -3,7 +3,8 @@ yahya_ir_project_role_spec.md
 YAHYA_RETRIEVAL_STATUS.md
 تقرير حالة المشروع.docx
 
-# Python bytecode / caches
+# Python bytecode / caches (never track)
+**/__pycache__/
 __pycache__/
 *.py[cod]
 *$py.class
