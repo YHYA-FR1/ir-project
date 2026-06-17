@@ -47,3 +47,13 @@ BM25_PARAMS = {
     "k1": 1.5,
     "b": 0.75,
 }
+
+# Query refinement defaults
+QUERY_REFINEMENT = {
+    "enable_spell_correction": True,
+    "enable_synonym_expansion": False,
+    "enable_rewriting": False,
+    "max_expansions": 2,
+    "lowercase": True,
+    "use_wordnet": False,
+}

@@ -9,7 +9,7 @@ import config
 from dataset.loader import load_dataset, peek_first_samples
 from evaluation.evaluation_service import EvaluationService
 from preprocessing.text_preprocessor import Preprocessor
-from query_refinement.query_refiner import PassthroughQueryRefiner
+from query_refinement.query_refiner import QueryRefinerService, create_query_refiner
 from ranking.ranking_service import RankingService
 from ranking.score_ranker import ScoreRanker
 from retrieval.base import BaseRetriever
@@ -53,7 +53,7 @@ class SearchPipeline:
     """
 
     preprocessor: Preprocessor
-    query_refiner: Any
+    query_refiner: QueryRefinerService
     search_engine: SearchEngine
     ranking_service: RankingService
     evaluator: EvaluationService
@@ -85,8 +85,16 @@ class SearchPipeline:
         self._trace(f"   query tokens: {preprocessed_query_tokens[:5]}")
 
         self._trace("3. Query Refinement")
-        refined_query = self.query_refiner.refine(sample_query_text)
+        sample_query = samples.query or Query(
+            query_id="sample_query",
+            text=sample_query_text,
+        )
+        refinement = self.query_refiner.refine(sample_query)
+        refined_query = refinement.query.text
         self._trace(f"   refined query: {refined_query!r}")
+        if refinement.changed:
+            step_names = ", ".join(step.name for step in refinement.steps)
+            self._trace(f"   refinement steps: {step_names}")
 
         self._trace("4. Search Engine -> Retriever")
         search_results = self.search_engine.search(
@@ -172,7 +180,7 @@ def create_default_pipeline(
 
     return SearchPipeline(
         preprocessor=PlaceholderTextPreprocessor(),
-        query_refiner=PassthroughQueryRefiner(),
+        query_refiner=create_query_refiner(),
         search_engine=search_engine,
         ranking_service=RankingService(ranker=ScoreRanker()),
         evaluator=create_evaluation_service(),
