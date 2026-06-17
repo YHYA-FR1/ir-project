@@ -107,7 +107,8 @@ class SearchPipeline:
 
         self._trace("6. Evaluation")
         run_results = self._build_run_results(samples.query, ranked_results)
-        qrels = samples.qrel or {}
+        # Sanity-check mode: do not evaluate against debug peek qrels (partial/misleading).
+        qrels: Qrels = {}
         metrics = self.evaluator.evaluate(run_results, qrels, k=self.top_k)
         self._trace(f"   metrics: {metrics}")
 

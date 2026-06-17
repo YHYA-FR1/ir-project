@@ -1,7 +1,18 @@
-"""Single entry point for dataset access across the project."""
+"""Single entry point for dataset access across the project.
+
+Only this module may call ir_datasets.load. All other modules must import
+dataset access functions from here.
+
+Design notes:
+- Prefer ``iter_documents()`` / ``iter_queries()`` for large corpora (streaming).
+- ``load_documents()`` / ``load_queries()`` materialize lists and support ``limit``.
+- ``load_qrels()`` always loads the full qrels table — required for valid MAP/nDCG.
+- ``peek_first_samples()`` is DEBUG ONLY — not for production or evaluation.
+"""
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Any, Iterator, Optional
 
@@ -9,62 +20,184 @@ import config
 from utils.schemas import Document, Qrels, Query
 
 
+class DatasetLoadError(Exception):
+    """Raised when the dataset cannot be loaded or accessed."""
+
+
 @dataclass
 class DatasetSamples:
-    """First available samples from the dataset for sanity checks."""
+    """Debug-only snapshot of the first dataset records (not for evaluation)."""
 
     document: Optional[Document] = None
     query: Optional[Query] = None
     qrel: Optional[Qrels] = None
 
 
+_dataset_cache: dict[str, Any] = {}
+
+
+def _resolve_dataset_name(dataset_name: Optional[str] = None) -> str:
+    return dataset_name or config.DATASET_NAME
+
+
+def _get_dataset(dataset_name: Optional[str] = None) -> Any:
+    """Return a cached ir_datasets handle, loading lazily on first access."""
+    name = _resolve_dataset_name(dataset_name)
+    if name in _dataset_cache:
+        return _dataset_cache[name]
+
+    try:
+        import ir_datasets
+    except ImportError as exc:
+        raise DatasetLoadError(
+            "ir_datasets is not installed. Install dependencies with: "
+            "pip install -r requirements.txt"
+        ) from exc
+
+    try:
+        dataset = ir_datasets.load(name)
+    except Exception as exc:
+        raise DatasetLoadError(
+            f"Failed to load dataset '{name}'. "
+            f"Ensure the dataset is available and ir_datasets is configured. "
+            f"Original error: {exc}"
+        ) from exc
+
+    _dataset_cache[name] = dataset
+    return dataset
+
+
+def _map_document_record(record: Any) -> Document:
+    """Map a raw dataset document record to the shared Document contract."""
+    return Document(
+        doc_id=str(record.doc_id),
+        text=str(record.text),
+        title=getattr(record, "title", None),
+    )
+
+
+def _map_query_record(record: Any) -> Query:
+    """Map a raw dataset query record to the shared Query contract."""
+    return Query(
+        query_id=str(record.query_id),
+        text=str(record.text),
+    )
+
+
+def _map_qrel_record(record: Any) -> tuple[str, str, int]:
+    """Map a raw qrel record to (query_id, doc_id, relevance)."""
+    return (
+        str(record.query_id),
+        str(record.doc_id),
+        int(record.relevance),
+    )
+
+
+def _iter_raw_documents(dataset_name: Optional[str] = None) -> Iterator[Any]:
+    """Yield raw document records from the underlying dataset backend."""
+    yield from _get_dataset(dataset_name).docs_iter()
+
+
+def _iter_raw_queries(dataset_name: Optional[str] = None) -> Iterator[Any]:
+    """Yield raw query records from the underlying dataset backend."""
+    yield from _get_dataset(dataset_name).queries_iter()
+
+
+def _iter_raw_qrels(dataset_name: Optional[str] = None) -> Iterator[Any]:
+    """Yield raw qrel records from the underlying dataset backend."""
+    yield from _get_dataset(dataset_name).qrels_iter()
+
+
+def _take(iterator: Iterator[Any], limit: Optional[int]) -> Iterator[Any]:
+    """Stop iteration early when limit is set (streaming-safe)."""
+    if limit is None:
+        yield from iterator
+        return
+    for index, item in enumerate(iterator):
+        if index >= limit:
+            break
+        yield item
+
+
 def load_dataset(dataset_name: Optional[str] = None) -> Any:
-    """Load and return the ir_datasets dataset handle.
+    """Return the cached ir_datasets handle (lazy, for low-level debugging only).
 
-    Does not iterate or load data; returns the dataset object only.
+    Prefer ``iter_documents()`` / ``load_documents()`` for application code.
     """
-    import ir_datasets
-
-    name = dataset_name or config.DATASET_NAME
-    return ir_datasets.load(name)
-
-
-def load_documents(
-    dataset_name: Optional[str] = None,
-    limit: Optional[int] = None,
-) -> list[Document]:
-    """Load documents from the dataset and return as Document contracts."""
-    raise NotImplementedError("Document loading is not implemented yet.")
-
-
-def load_queries(
-    dataset_name: Optional[str] = None,
-    limit: Optional[int] = None,
-) -> list[Query]:
-    """Load queries from the dataset and return as Query contracts."""
-    raise NotImplementedError("Query loading is not implemented yet.")
-
-
-def load_qrels(dataset_name: Optional[str] = None) -> Qrels:
-    """Load relevance judgments from the dataset."""
-    raise NotImplementedError("Qrels loading is not implemented yet.")
+    return _get_dataset(dataset_name)
 
 
 def iter_documents(dataset_name: Optional[str] = None) -> Iterator[Document]:
-    """Lazy iterator over dataset documents. Implementation pending."""
-    raise NotImplementedError("Document iteration is not implemented yet.")
+    """Stream documents lazily — preferred path for large corpora and indexing."""
+    for raw_doc in _iter_raw_documents(dataset_name):
+        yield _map_document_record(raw_doc)
 
 
 def iter_queries(dataset_name: Optional[str] = None) -> Iterator[Query]:
-    """Lazy iterator over dataset queries. Implementation pending."""
-    raise NotImplementedError("Query iteration is not implemented yet.")
+    """Stream queries lazily — preferred path for large query sets."""
+    for raw_query in _iter_raw_queries(dataset_name):
+        yield _map_query_record(raw_query)
+
+
+def load_documents(
+    limit: Optional[int] = None,
+    dataset_name: Optional[str] = None,
+) -> list[Document]:
+    """Materialize documents into a list (streams internally, stops at ``limit``)."""
+    return list(_take(iter_documents(dataset_name), limit))
+
+
+def load_queries(
+    limit: Optional[int] = None,
+    dataset_name: Optional[str] = None,
+) -> list[Query]:
+    """Materialize queries into a list (streams internally, stops at ``limit``)."""
+    return list(_take(iter_queries(dataset_name), limit))
+
+
+def load_qrels(dataset_name: Optional[str] = None) -> Qrels:
+    """Load the full qrels table grouped by query_id for EvaluationService.
+
+    Always loads all relevance judgments. Partial qrels produce misleading
+    MAP and nDCG values and must not be used for evaluation.
+    """
+    qrels: Qrels = {}
+    for raw_qrel in _iter_raw_qrels(dataset_name):
+        query_id, doc_id, relevance = _map_qrel_record(raw_qrel)
+        qrels.setdefault(query_id, {})[doc_id] = relevance
+    return qrels
+
+
+def load_qrels_debug(
+    limit: int = 3,
+    dataset_name: Optional[str] = None,
+) -> Qrels:
+    """DEBUG ONLY: load a small slice of qrels for console inspection.
+
+    Do not use for EvaluationService — partial qrels invalidate MAP/nDCG.
+    """
+    warnings.warn(
+        "load_qrels_debug() returns partial qrels and must not be used for "
+        "evaluation. Use load_qrels() for metric computation.",
+        stacklevel=2,
+    )
+    qrels: Qrels = {}
+    for index, raw_qrel in enumerate(_iter_raw_qrels(dataset_name)):
+        if index >= limit:
+            break
+        query_id, doc_id, relevance = _map_qrel_record(raw_qrel)
+        qrels.setdefault(query_id, {})[doc_id] = relevance
+    return qrels
 
 
 def peek_first_samples(dataset_name: Optional[str] = None) -> DatasetSamples:
-    """Fetch the first document, query, and qrel without full dataset loading."""
+    """DEBUG ONLY: return the first document/query/qrel for sanity-check traces.
+
+    Not a production data source. Do not feed these qrels into EvaluationService.
+    """
     try:
-        dataset = load_dataset(dataset_name)
-    except Exception:
+        _get_dataset(dataset_name)
+    except DatasetLoadError:
         return DatasetSamples()
 
     document: Optional[Document] = None
@@ -72,25 +205,26 @@ def peek_first_samples(dataset_name: Optional[str] = None) -> DatasetSamples:
     qrel: Optional[Qrels] = None
 
     try:
-        raw_doc = next(dataset.docs_iter())
-        document = Document(
-            doc_id=raw_doc.doc_id,
-            text=raw_doc.text[:200],
-            title=getattr(raw_doc, "title", None),
+        document = _map_document_record(next(_iter_raw_documents(dataset_name)))
+    except StopIteration:
+        pass
+
+    try:
+        query = _map_query_record(next(_iter_raw_queries(dataset_name)))
+    except StopIteration:
+        pass
+
+    try:
+        query_id, doc_id, relevance = _map_qrel_record(
+            next(_iter_raw_qrels(dataset_name))
         )
-    except StopIteration:
-        pass
-
-    try:
-        raw_query = next(dataset.queries_iter())
-        query = Query(query_id=raw_query.query_id, text=raw_query.text)
-    except StopIteration:
-        pass
-
-    try:
-        raw_qrel = next(dataset.qrels_iter())
-        qrel = {raw_qrel.query_id: {raw_qrel.doc_id: raw_qrel.relevance}}
+        qrel = {query_id: {doc_id: relevance}}
     except StopIteration:
         pass
 
     return DatasetSamples(document=document, query=query, qrel=qrel)
+
+
+def clear_dataset_cache() -> None:
+    """Clear the in-memory dataset cache (useful for tests)."""
+    _dataset_cache.clear()
