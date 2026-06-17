@@ -1,14 +1,14 @@
-"""Query refinement orchestration service."""
+"""Level-2 query refinement orchestration service."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any
+import re
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import config
 from query_refinement.base_refiner import (
     BaseQueryRefiner,
-    QueryRefiner,
     RefinedQuery,
     RefinementStep,
     SpellCorrector,
@@ -19,23 +19,25 @@ from query_refinement.spell_corrector import (
     RuleBasedSpellCorrector,
 )
 from query_refinement.synonym_expansion import (
+    Level2SynonymExpander,
     PassthroughSynonymExpander,
-    StaticSynonymExpander,
-    WordNetSynonymExpander,
+    SynonymSource,
 )
 from utils.schemas import Query
+
+SynonymSourceConfig = Literal["static", "wordnet", "both"]
 
 
 @dataclass
 class RefinementConfig:
-    """Configurable options for query refinement behavior."""
+    """Configurable options for Level-1/2 query refinement."""
 
     enable_spell_correction: bool = True
     enable_synonym_expansion: bool = False
-    enable_rewriting: bool = False
+    synonym_source: SynonymSourceConfig = "static"
+    enable_rewriting: bool = True
     max_expansions: int = 2
     lowercase: bool = True
-    use_wordnet: bool = False
 
 
 def _to_query(query: Query | str, query_id: str = "query") -> Query:
@@ -44,11 +46,17 @@ def _to_query(query: Query | str, query_id: str = "query") -> Query:
     return Query(query_id=query_id, text=query)
 
 
-class QueryRefinerService(BaseQueryRefiner):
-    """Model-agnostic query refinement pipeline stage.
+def _normalize_whitespace(text: str) -> str:
+    """Collapse repeated whitespace while preserving single spaces."""
+    return re.sub(r"\s+", " ", text).strip()
 
-    Combines spell correction, synonym expansion, and optional rewriting
-    through dependency injection. Each step is optional and fails safe.
+
+class QueryRefinerService(BaseQueryRefiner):
+    """Deterministic query refiner: normalize, correct, expand, rewrite.
+
+    Level 1: rule-based spell correction and optional rewriting.
+    Level 2: static and/or WordNet synonym expansion via configuration.
+    Each step is optional, injectable, and fails safe.
     """
 
     def __init__(
@@ -63,10 +71,22 @@ class QueryRefinerService(BaseQueryRefiner):
 
     def refine(self, query: Query | str, **kwargs: Any) -> RefinedQuery:
         """Apply enabled refinement steps and return structured output."""
-        query_id = kwargs.get("query_id", "query")
-        original = _to_query(query, query_id=query_id)
+        original = _to_query(query, query_id=kwargs.get("query_id", "query"))
+        notes: list[str] = []
+
+        if not original.text.strip():
+            notes.append("empty query: returned unchanged")
+            return RefinedQuery(original=original, query=original, steps=[], notes=notes)
+
         current_text = original.text
         steps: list[RefinementStep] = []
+
+        normalized = _normalize_whitespace(current_text)
+        if normalized != current_text:
+            steps.append(
+                RefinementStep(name="normalize", before=current_text, after=normalized)
+            )
+            current_text = normalized
 
         if self.config.lowercase:
             lowered = current_text.lower()
@@ -91,14 +111,19 @@ class QueryRefinerService(BaseQueryRefiner):
         if self.config.enable_synonym_expansion:
             expanded = self._safe_expand(current_text)
             if expanded != current_text:
+                step_name = f"synonym_expansion_{self.config.synonym_source}"
                 steps.append(
                     RefinementStep(
-                        name="synonym_expansion",
+                        name=step_name,
                         before=current_text,
                         after=expanded,
                     )
                 )
                 current_text = expanded
+                expansion_mode = getattr(self.synonym_expander, "last_mode", "unknown")
+                notes.append(
+                    f"synonym expansion ({self.config.synonym_source}) mode={expansion_mode}"
+                )
 
         if self.config.enable_rewriting:
             rewritten = self._rewrite(current_text)
@@ -109,7 +134,15 @@ class QueryRefinerService(BaseQueryRefiner):
                 current_text = rewritten
 
         refined = Query(query_id=original.query_id, text=current_text)
-        return RefinedQuery(original=original, query=refined, steps=steps)
+        if not steps:
+            notes.append("no changes applied")
+
+        return RefinedQuery(
+            original=original,
+            query=refined,
+            steps=steps,
+            notes=notes,
+        )
 
     def refine_text(self, query_text: str, query_id: str = "query") -> str:
         """Convenience helper returning only the refined query text."""
@@ -131,9 +164,8 @@ class QueryRefinerService(BaseQueryRefiner):
             return text
 
     def _rewrite(self, text: str) -> str:
-        """Minimal deterministic rewrite placeholder for future expansion."""
-        normalized = " ".join(text.split())
-        return normalized
+        """Lightweight rewrite: collapse whitespace and preserve token order."""
+        return _normalize_whitespace(text)
 
     def _build_spell_corrector(self) -> SpellCorrector:
         if self.config.enable_spell_correction:
@@ -141,11 +173,10 @@ class QueryRefinerService(BaseQueryRefiner):
         return PassthroughSpellCorrector()
 
     def _build_synonym_expander(self) -> SynonymExpander:
-        if not self.config.enable_synonym_expansion:
-            return PassthroughSynonymExpander()
-        if self.config.use_wordnet:
-            return WordNetSynonymExpander(fallback=StaticSynonymExpander())
-        return StaticSynonymExpander()
+        if self.config.enable_synonym_expansion:
+            source: SynonymSource = self.config.synonym_source
+            return Level2SynonymExpander(source=source)
+        return PassthroughSynonymExpander()
 
 
 def create_query_refiner(
@@ -157,10 +188,10 @@ def create_query_refiner(
         refinement_config = RefinementConfig(
             enable_spell_correction=defaults.get("enable_spell_correction", True),
             enable_synonym_expansion=defaults.get("enable_synonym_expansion", False),
-            enable_rewriting=defaults.get("enable_rewriting", False),
+            synonym_source=defaults.get("synonym_source", "static"),
+            enable_rewriting=defaults.get("enable_rewriting", True),
             max_expansions=defaults.get("max_expansions", 2),
             lowercase=defaults.get("lowercase", True),
-            use_wordnet=defaults.get("use_wordnet", False),
         )
     return QueryRefinerService(config=refinement_config)
 
@@ -173,4 +204,4 @@ class PassthroughQueryRefiner:
 
     def refine_query(self, query: Query | str) -> RefinedQuery:
         original = _to_query(query)
-        return RefinedQuery(original=original, query=original, steps=[])
+        return RefinedQuery(original=original, query=original, steps=[], notes=[])

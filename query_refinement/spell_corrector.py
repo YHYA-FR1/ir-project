@@ -1,4 +1,4 @@
-"""Deterministic rule-based spell correction."""
+"""Level-1 deterministic rule-based spell correction."""
 
 from __future__ import annotations
 
@@ -6,17 +6,20 @@ import re
 
 from query_refinement.base_refiner import SpellCorrector
 
-# Small, deterministic correction table for common query typos.
+# Curated typo map for common IR/search queries. Extend as needed.
 _COMMON_CORRECTIONS: dict[str, str] = {
-    "recieve": "receive",
     "teh": "the",
     "adn": "and",
-    "querry": "query",
     "serach": "search",
     "retreival": "retrieval",
     "retreive": "retrieve",
-    "documnet": "document",
+    "infomation": "information",
     "informtion": "information",
+    "documnt": "document",
+    "documnet": "document",
+    "qurey": "query",
+    "querry": "query",
+    "recieve": "receive",
     "algoritm": "algorithm",
     "embeding": "embedding",
     "synonymn": "synonym",

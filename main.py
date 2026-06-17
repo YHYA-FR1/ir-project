@@ -68,19 +68,37 @@ def demo_evaluation_service() -> None:
 
 
 def demo_query_refinement() -> None:
-    """Minimal sanity check for the query refinement service."""
-    from query_refinement.query_refiner import create_query_refiner
+    """Minimal sanity check for Level-1/2 query refinement."""
+    from query_refinement.query_refiner import RefinementConfig, create_query_refiner
     from utils.schemas import Query
 
     refiner = create_query_refiner()
     sample = Query(query_id="q_demo", text="What is non controlling interes in retreival?")
     result = refiner.refine(sample)
 
-    print(f"QueryRefiner: changed={result.changed}")
+    print(f"QueryRefiner (Level 1 defaults): changed={result.changed}")
     print(f"  original: {result.original.text!r}")
     print(f"  refined:  {result.query.text!r}")
     if result.steps:
         print(f"  steps: {', '.join(step.name for step in result.steps)}")
+
+    level2 = create_query_refiner(
+        refinement_config=RefinementConfig(
+            enable_spell_correction=True,
+            enable_synonym_expansion=True,
+            synonym_source="static",
+            enable_rewriting=True,
+            max_expansions=2,
+            lowercase=True,
+        )
+    )
+    level2_sample = Query(query_id="q_level2", text="search for document information")
+    level2_result = level2.refine(level2_sample)
+    print(f"QueryRefiner (Level 2 static): changed={level2_result.changed}")
+    print(f"  original: {level2_result.original.text!r}")
+    print(f"  refined:  {level2_result.query.text!r}")
+    if level2_result.notes:
+        print(f"  notes: {', '.join(level2_result.notes)}")
 
 
 def main() -> None:

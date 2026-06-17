@@ -1,4 +1,4 @@
-"""Frozen contracts for the query refinement layer."""
+"""Frozen contracts for query refinement."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ class RefinedQuery:
     original: Query
     query: Query
     steps: list[RefinementStep] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     @property
     def changed(self) -> bool:

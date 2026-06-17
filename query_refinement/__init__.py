@@ -19,6 +19,7 @@ from query_refinement.spell_corrector import (
     RuleBasedSpellCorrector,
 )
 from query_refinement.synonym_expansion import (
+    Level2SynonymExpander,
     PassthroughSynonymExpander,
     StaticSynonymExpander,
     WordNetSynonymExpander,
@@ -28,6 +29,7 @@ __all__ = [
     "BaseQueryRefiner",
     "PassthroughQueryRefiner",
     "PassthroughSpellCorrector",
+    "Level2SynonymExpander",
     "PassthroughSynonymExpander",
     "QueryRefiner",
     "QueryRefinerService",

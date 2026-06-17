@@ -48,12 +48,12 @@ BM25_PARAMS = {
     "b": 0.75,
 }
 
-# Query refinement defaults
+# Level-2 query refinement (deterministic; optional WordNet synonyms)
 QUERY_REFINEMENT = {
     "enable_spell_correction": True,
     "enable_synonym_expansion": False,
-    "enable_rewriting": False,
+    "synonym_source": "static",
+    "enable_rewriting": True,
     "max_expansions": 2,
     "lowercase": True,
-    "use_wordnet": False,
 }

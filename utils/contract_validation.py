@@ -15,6 +15,7 @@ from search_engine.search_service import (
     SearchEngine,
 )
 from query_refinement.query_refiner import RefinementConfig, create_query_refiner
+from query_refinement.validation import validate_level2_synonym_expansion
 from utils.schemas import Document, Qrels, Query, SearchResult
 
 
@@ -146,7 +147,7 @@ def validate_evaluation_contract() -> None:
 
 
 def validate_query_refinement_contract() -> None:
-    """Verify query refinement preserves Query contract and fails safe."""
+    """Verify Level-1/2 query refinement is deterministic and fails safe."""
     refiner = create_query_refiner()
     original = Query(query_id="q_refine", text="teh serach for informtion")
     result = refiner.refine(original)
@@ -154,14 +155,21 @@ def validate_query_refinement_contract() -> None:
     if not isinstance(result.original, Query) or not isinstance(result.query, Query):
         raise TypeError("Refinement must preserve Query contract")
 
+    if result.original.text != original.text:
+        raise ValueError("Refinement must preserve the original query text")
+
     if result.original.query_id != original.query_id:
         raise ValueError("Refinement must preserve query_id")
 
     if not result.changed:
         raise ValueError("Spell correction contract check failed")
 
-    if "teh" in result.query.text:
+    if "teh" in result.query.text or "serach" in result.query.text:
         raise ValueError("Spell correction should replace known typos")
+
+    empty = refiner.refine(Query(query_id="empty", text="   "))
+    if empty.changed or empty.query.text.strip():
+        raise ValueError("Empty query must remain safe and unchanged")
 
     disabled = create_query_refiner(
         refinement_config=RefinementConfig(
@@ -174,6 +182,21 @@ def validate_query_refinement_contract() -> None:
     unchanged = disabled.refine(Query(query_id="q2", text="Exact Query"))
     if unchanged.changed:
         raise ValueError("Disabled refiner must pass text through unchanged")
+
+    with_synonyms = create_query_refiner(
+        refinement_config=RefinementConfig(
+            enable_spell_correction=False,
+            enable_synonym_expansion=True,
+            enable_rewriting=False,
+            lowercase=True,
+            max_expansions=1,
+        )
+    )
+    expanded = with_synonyms.refine(Query(query_id="q3", text="search documents"))
+    if "retrieval" not in expanded.query.text and "lookup" not in expanded.query.text:
+        raise ValueError("Synonym expansion should append curated synonyms when enabled")
+
+    validate_level2_synonym_expansion()
 
 
 def validate_all_contracts() -> None:
