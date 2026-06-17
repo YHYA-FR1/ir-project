@@ -14,7 +14,8 @@ from search_engine.search_service import (
     RetrieverNotFoundError,
     SearchEngine,
 )
-from utils.schemas import Document, Qrels, SearchResult
+from query_refinement.query_refiner import RefinementConfig, create_query_refiner
+from utils.schemas import Document, Qrels, Query, SearchResult
 
 
 def example_document() -> Document:
@@ -144,6 +145,37 @@ def validate_evaluation_contract() -> None:
         raise ValueError("Evaluation must handle empty inputs safely")
 
 
+def validate_query_refinement_contract() -> None:
+    """Verify query refinement preserves Query contract and fails safe."""
+    refiner = create_query_refiner()
+    original = Query(query_id="q_refine", text="teh serach for informtion")
+    result = refiner.refine(original)
+
+    if not isinstance(result.original, Query) or not isinstance(result.query, Query):
+        raise TypeError("Refinement must preserve Query contract")
+
+    if result.original.query_id != original.query_id:
+        raise ValueError("Refinement must preserve query_id")
+
+    if not result.changed:
+        raise ValueError("Spell correction contract check failed")
+
+    if "teh" in result.query.text:
+        raise ValueError("Spell correction should replace known typos")
+
+    disabled = create_query_refiner(
+        refinement_config=RefinementConfig(
+            enable_spell_correction=False,
+            enable_synonym_expansion=False,
+            enable_rewriting=False,
+            lowercase=False,
+        )
+    )
+    unchanged = disabled.refine(Query(query_id="q2", text="Exact Query"))
+    if unchanged.changed:
+        raise ValueError("Disabled refiner must pass text through unchanged")
+
+
 def validate_all_contracts() -> None:
     """Run all day-1 contract checks."""
     doc = example_document()
@@ -160,3 +192,4 @@ def validate_all_contracts() -> None:
     validate_search_engine_registry()
     validate_ranking_contract()
     validate_evaluation_contract()
+    validate_query_refinement_contract()

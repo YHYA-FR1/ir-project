@@ -67,6 +67,22 @@ def demo_evaluation_service() -> None:
         print(f"  {name}: {value:.4f}")
 
 
+def demo_query_refinement() -> None:
+    """Minimal sanity check for the query refinement service."""
+    from query_refinement.query_refiner import create_query_refiner
+    from utils.schemas import Query
+
+    refiner = create_query_refiner()
+    sample = Query(query_id="q_demo", text="What is non controlling interes in retreival?")
+    result = refiner.refine(sample)
+
+    print(f"QueryRefiner: changed={result.changed}")
+    print(f"  original: {result.original.text!r}")
+    print(f"  refined:  {result.query.text!r}")
+    if result.steps:
+        print(f"  steps: {', '.join(step.name for step in result.steps)}")
+
+
 def main() -> None:
     """Run contract validation and a minimal end-to-end pipeline check."""
     print("IR Project — contract validation")
@@ -84,6 +100,10 @@ def main() -> None:
 
     print("IR Project — Evaluation service")
     demo_evaluation_service()
+    print()
+
+    print("IR Project — Query refinement")
+    demo_query_refinement()
     print()
 
     print("IR Project — end-to-end pipeline")
