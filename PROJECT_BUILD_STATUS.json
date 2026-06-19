@@ -1,0 +1,60 @@
+{
+  "report_date": "2026-06-19",
+  "source_of_truth": "codebase",
+  "overall": {
+    "architecture_complete_pct_estimate": "~85%",
+    "ir_functionality_complete_pct_estimate": "~70%",
+    "summary_ar": "الهيكل المعماري والتكامل التشغيلي متقدمان؛ خوارزميات الاسترجاع الأربع مُنفَّذة فعلياً مع تنسيق معالجة مسبقة صريح ومتناظر؛ واجهة المستخدم وRAG وثبات نتائج التقييم لا تزال ناقصة."
+  },
+  "fully_built": [
+    "shared_contracts",
+    "search_engine_router",
+    "ranking_service_score_ranker",
+    "evaluation_service",
+    "pipeline_orchestration",
+    "runtime_engine",
+    "main_entry_point",
+    "configuration",
+    "contract_validation",
+    "dataset_loader",
+    "query_refinement",
+    "tfidf_index",
+    "bm25_index",
+    "tfidf_retriever",
+    "bm25_retriever",
+    "embedding_retriever",
+    "hybrid_retriever",
+    "stub_retriever",
+    "integration_check_utility",
+    "preprocessing_orchestration"
+  ],
+  "partially_built": [
+      "component": "fusion_ranker",
+      "reason": "ranking/fusion_ranker.py methods raise NotImplementedError; fusion lives in hybrid_retriever instead"
+    },
+    {
+      "component": "index_persistence",
+      "reason": "TfidfIndex/BM25Index save/load exist but runtime rebuilds indexes every run"
+    },
+    {
+      "component": "tests",
+      "reason": "BM25/hybrid/integration tests exist; no TF-IDF/evaluation/dataset tests; BM25 tests need rank_bm25"
+    },
+    {
+      "component": "evaluation_artifacts",
+      "reason": "config RESULTS_DIR paths defined; no code writes metrics or runs to disk"
+    },
+    {
+      "component": "download_dataset_entrypoint",
+      "reason": "download_dataset.py imports missing download_dataset() from loader"
+    }
+  ],
+  "not_built": [
+    "ui",
+    "rag",
+    "embedding_index_layer",
+    "results_persistence_pipeline",
+    "benchmark_comparison_runner"
+  ],
+  "biggest_risk": "PROJECT_STATUS_REPORT.md still describes several components as stubs; FusionRanker skeleton vs hybrid-internal fusion; evaluation artifacts not persisted to RESULTS_DIR."
+}

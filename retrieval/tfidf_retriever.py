@@ -1,4 +1,4 @@
-"""TF-IDF retriever stub."""
+"""TF-IDF retriever using cosine similarity over indexed vectors."""
 
 from __future__ import annotations
 
@@ -8,6 +8,11 @@ import config
 import numpy as np
 from sklearn.metrics.pairwise import cosine_similarity
 from indexing.tfidf_index import TfidfIndex
+from preprocessing.preprocessing_manager import (
+    LexicalTextProfile,
+    StubPlaceholderProfile,
+    lexical_profile_from_preprocessor,
+)
 from preprocessing.text_preprocessor import PlaceholderTextPreprocessor, Preprocessor
 from retrieval.base import BaseRetriever
 from utils.schemas import Document
@@ -15,17 +20,31 @@ from utils.schemas import SearchResult
 
 
 class TfidfRetriever(BaseRetriever):
-    """TF-IDF retriever using cosine similarity over indexed vectors."""
+    """TF-IDF retriever using cosine similarity over indexed vectors.
+
+    Text normalization is applied via an injected ``LexicalTextProfile``.
+    The same profile processes documents at fit time and queries at search time.
+    """
 
     model_name = config.MODEL_NAMES["tfidf"]
 
     def __init__(
         self,
         index: TfidfIndex | None = None,
+        text_profile: LexicalTextProfile | None = None,
         preprocessor: Preprocessor | None = None,
     ) -> None:
         self.index = index or TfidfIndex()
-        self.preprocessor = preprocessor or PlaceholderTextPreprocessor()
+        if text_profile is not None:
+            self._profile = text_profile
+        elif preprocessor is not None:
+            self._profile = lexical_profile_from_preprocessor(preprocessor)
+        else:
+            self._profile = StubPlaceholderProfile(PlaceholderTextPreprocessor())
+
+    @property
+    def text_profile(self) -> LexicalTextProfile:
+        return self._profile
 
     def fit(self, documents: list[Document], tokenized_docs: list[list[str]]) -> None:
         """Build index from prepared documents and tokenized text."""
@@ -43,7 +62,7 @@ class TfidfRetriever(BaseRetriever):
 
         query_tokens = kwargs.get("query_tokens")
         if query_tokens is None:
-            query_tokens = self.preprocessor.preprocess(query_text)
+            query_tokens = self._profile.process_query(query_text)
 
         query_vector = self.index.transform_query(query_tokens)
         similarities = cosine_similarity(query_vector, self.index.document_vectors).ravel()

@@ -6,8 +6,13 @@ from typing import Any
 
 import config
 from indexing.bm25_index import BM25Index
+from preprocessing.preprocessing_manager import (
+    LexicalTextProfile,
+    lexical_profile_from_preprocessor,
+)
+from preprocessing.text_preprocessor import PlaceholderTextPreprocessor
 from retrieval.base import BaseRetriever
-from retrieval.text_utils import Tokenizer, tokenize
+from retrieval.text_utils import Tokenizer
 from utils.schemas import Document, SearchResult, Tokens
 
 
@@ -37,27 +42,43 @@ def _rank_scores(
 
 
 class BM25Retriever(BaseRetriever):
-    """Retrieve documents using BM25 over tokenized text."""
+    """Retrieve documents using BM25 over tokenized text.
+
+    Text normalization is applied via an injected ``LexicalTextProfile``.
+    The same profile processes documents at index time and queries at search time.
+    """
 
     model_name = config.MODEL_NAMES["bm25"]
 
     def __init__(
         self,
         documents: list[Document],
+        text_profile: LexicalTextProfile | None = None,
         preprocessor: Tokenizer | None = None,
         index: BM25Index | None = None,
         k1: float | None = None,
         b: float | None = None,
     ) -> None:
         self._documents = documents
-        self._preprocessor = preprocessor
+        if text_profile is not None:
+            self._profile = text_profile
+        elif preprocessor is not None:
+            self._profile = lexical_profile_from_preprocessor(preprocessor)  # type: ignore[arg-type]
+        else:
+            from preprocessing.preprocessing_manager import StubPlaceholderProfile
+
+            self._profile = StubPlaceholderProfile(PlaceholderTextPreprocessor())
         self._index = index or BM25Index(k1=k1, b=b)
         self._tokenized_docs = self._tokenize_documents(documents)
         if index is None:
             self._index.build(documents, self._tokenized_docs)
 
+    @property
+    def text_profile(self) -> LexicalTextProfile:
+        return self._profile
+
     def _tokenize_documents(self, documents: list[Document]) -> list[Tokens]:
-        return [tokenize(doc.text, self._preprocessor) for doc in documents]
+        return [self._profile.process_document(doc.text) for doc in documents]
 
     def search(
         self,
@@ -66,7 +87,7 @@ class BM25Retriever(BaseRetriever):
         **kwargs: Any,
     ) -> list[SearchResult]:
         """Search using the BM25 ranking function."""
-        query_tokens = tokenize(query_text, self._preprocessor)
+        query_tokens = self._profile.process_query(query_text)
         if not query_tokens:
             return []
 

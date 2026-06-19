@@ -7,6 +7,11 @@ from typing import Any, Callable, Protocol, runtime_checkable
 import numpy as np
 
 import config
+from preprocessing.preprocessing_manager import (
+    EmbeddingLightProfile,
+    EmbeddingTextProfile,
+)
+from preprocessing.text_preprocessor import EmbeddingTextPreparer
 from retrieval.base import BaseRetriever
 from utils.schemas import Document, SearchResult
 
@@ -83,7 +88,11 @@ class _SentenceTransformerEncoder:
 
 
 class EmbeddingRetriever(BaseRetriever):
-    """Retrieve documents using dense embeddings and cosine similarity."""
+    """Retrieve documents using dense embeddings and cosine similarity.
+
+    Text normalization is applied via an injected ``EmbeddingTextProfile``.
+    The same profile processes documents at build time and queries at search time.
+    """
 
     model_name = config.MODEL_NAMES["embedding"]
 
@@ -92,18 +101,41 @@ class EmbeddingRetriever(BaseRetriever):
         documents: list[Document],
         model_name: str | None = None,
         encoder: TextEncoder | Callable[[list[str]], np.ndarray] | None = None,
+        text_profile: EmbeddingTextProfile | None = None,
+        text_preparer: Callable[[str], str] | None = None,
     ) -> None:
         self._documents = documents
         self._doc_ids = [doc.doc_id for doc in documents]
-        self._doc_texts = [doc.text for doc in documents]
+        if text_profile is not None:
+            self._profile = text_profile
+        elif text_preparer is not None:
+            self._profile = _LegacyPreparerAdapter(text_preparer)
+        else:
+            self._profile = EmbeddingLightProfile(EmbeddingTextPreparer())
+        self._doc_texts = [self._profile.process_document(doc.text) for doc in documents]
         self._embedding_model_name = model_name or config.EMBEDDING_MODEL_NAME
         self._encoder: TextEncoder | Callable[[list[str]], np.ndarray] | None = encoder
         self._doc_vectors: np.ndarray | None = None
+        self._doc_prepare_count = len(documents)
 
         if self._doc_texts:
             self._doc_vectors = np.asarray(self._encode(self._doc_texts), dtype=float)
         else:
             self._doc_vectors = np.empty((0, 0), dtype=float)
+
+    @property
+    def text_profile(self) -> EmbeddingTextProfile:
+        return self._profile
+
+    @property
+    def doc_prepare_count(self) -> int:
+        """Number of documents prepared during index build (diagnostic)."""
+        return self._doc_prepare_count
+
+    @property
+    def text_preparation_path(self) -> str:
+        """Human-readable label for the active text preparation strategy."""
+        return self._profile.profile_name
 
     def _resolve_encoder(self) -> TextEncoder | Callable[[list[str]], np.ndarray]:
         if self._encoder is None:
@@ -124,6 +156,24 @@ class EmbeddingRetriever(BaseRetriever):
         if not self._doc_ids or self._doc_vectors is None or self._doc_vectors.size == 0:
             return []
 
-        query_vector = self._encode([query_text])[0]
+        prepared_query = self._profile.process_query(query_text)
+        query_vector = self._encode([prepared_query])[0]
         similarities = _cosine_similarity(query_vector, self._doc_vectors)
         return _rank_similarities(self._doc_ids, similarities, self.model_name, top_k)
+
+
+class _LegacyPreparerAdapter:
+    """Backward-compatible adapter for tests passing raw callables."""
+
+    def __init__(self, preparer: Callable[[str], str]) -> None:
+        self._preparer = preparer
+
+    @property
+    def profile_name(self) -> str:
+        return "embedding_light"
+
+    def process_document(self, text: str) -> str:
+        return self._preparer(text)
+
+    def process_query(self, text: str) -> str:
+        return self.process_document(text)

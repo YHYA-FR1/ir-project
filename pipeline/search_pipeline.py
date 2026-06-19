@@ -171,15 +171,20 @@ def create_default_pipeline(
     model: str = config.MODEL_NAMES["tfidf"],
     top_k: int = config.DEFAULT_TOP_K,
 ) -> SearchPipeline:
-    """Build a pipeline wired with placeholder services for sanity checks."""
-    from evaluation.evaluation_service import create_evaluation_service
-    from preprocessing.text_preprocessor import PlaceholderTextPreprocessor
+    """Build a STUB-MODE-ONLY pipeline for contract validation and quick demos.
 
-    retriever: BaseRetriever = StubRetriever(model_name=model)
+    Uses StubRetriever and PlaceholderTextPreprocessor.  Do NOT call this
+    factory from integrated or evaluation mode — use EngineRuntime instead,
+    which builds real retrievers and registers them with SearchEngine.
+    """
+    from evaluation.evaluation_service import create_evaluation_service
+    from preprocessing.preprocessing_manager import create_preprocessing_manager
+
+    retriever = StubRetriever(model_name=model)
     search_engine = SearchEngine(retrievers={model: retriever})
 
     return SearchPipeline(
-        preprocessor=PlaceholderTextPreprocessor(),
+        preprocessor=create_preprocessing_manager("stub").lexical,
         query_refiner=create_query_refiner(),
         search_engine=search_engine,
         ranking_service=RankingService(ranker=ScoreRanker()),

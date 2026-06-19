@@ -197,6 +197,16 @@ def validate_query_refinement_contract() -> None:
         raise ValueError("Synonym expansion should append curated synonyms when enabled")
 
     validate_level2_synonym_expansion()
+    from preprocessing.validation import (
+        validate_preprocessing_consistency,
+        validate_preprocessing_symmetry,
+        validate_profile_routing,
+    )
+    from preprocessing.preprocessing_manager import create_preprocessing_manager
+
+    validate_preprocessing_consistency()
+    validate_profile_routing()
+    validate_preprocessing_symmetry(create_preprocessing_manager("evaluation"))
 
 
 def validate_all_contracts() -> None:

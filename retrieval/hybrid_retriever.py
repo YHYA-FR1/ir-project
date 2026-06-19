@@ -103,7 +103,13 @@ def fuse_weighted(
 
 
 class HybridRetriever(BaseRetriever):
-    """Combine BM25 and embedding retrieval in serial or parallel modes."""
+    """Combine BM25 and embedding retrieval in serial or parallel modes.
+
+    Query handling: the same raw ``query_text`` is passed unchanged to each
+    sub-retriever.  Each sub-retriever applies its injected preprocessing
+    profile internally (``lexical_full`` for BM25, ``embedding_light`` for
+    embeddings) via ``PreprocessingManager.hybrid_bundle()``.
+    """
 
     model_name = config.MODEL_NAMES["hybrid"]
 
@@ -145,6 +151,7 @@ class HybridRetriever(BaseRetriever):
         top_k: int,
         **kwargs: Any,
     ) -> list[SearchResult]:
+        """Run BM25 and embedding in parallel; each retriever preprocesses independently."""
         candidate_k = max(top_k, kwargs.get("candidate_k", top_k))
         bm25_results = self._bm25_retriever.search(query_text, top_k=candidate_k)
         embedding_results = self._embedding_retriever.search(
