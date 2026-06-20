@@ -1,7 +1,12 @@
-"""Hybrid retriever combining BM25 and embedding retrieval."""
+"""Hybrid retriever combining BM25 and embedding retrieval.
+
+See ``retrieval/HYBRID_RETRIEVAL.md`` for mode selection, fusion strategies,
+and UI integration notes.
+"""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 import config
@@ -38,7 +43,22 @@ def fuse_rrf(
     k: int = 60,
     model_name: str = config.MODEL_NAMES["hybrid"],
 ) -> list[SearchResult]:
-    """Fuse multiple ranked lists with reciprocal rank fusion."""
+    """Fuse multiple ranked lists with Reciprocal Rank Fusion (RRF).
+
+    For each document appearing in any list, the fused score is::
+
+        sum(1 / (k + rank_i))   over all lists where the document appears
+
+    Documents are sorted by descending fused score; ties break on ``doc_id``.
+
+    Args:
+        result_lists: Mapping of model name to ranked ``SearchResult`` lists.
+        k: RRF dampening constant (default 60). Higher values reduce rank gaps.
+        model_name: Value for ``SearchResult.model`` on fused outputs.
+
+    Returns:
+        A single ranked list with ``model`` set to ``model_name``.
+    """
     fused_scores: dict[str, float] = {}
 
     for results in result_lists.values():
@@ -68,7 +88,22 @@ def fuse_weighted(
     weights: dict[str, float] | None = None,
     model_name: str = config.MODEL_NAMES["hybrid"],
 ) -> list[SearchResult]:
-    """Fuse multiple ranked lists with weighted min-max normalized scores."""
+    """Fuse multiple ranked lists with weighted min-max normalized scores.
+
+    Each model's raw scores are min-max normalized to [0, 1], then combined::
+
+        fused(doc) = sum(weight_m * normalized_score_m(doc))
+
+    Default weights are equal (``1 / num_models``) when ``weights`` is omitted.
+
+    Args:
+        result_lists: Mapping of model name to ranked ``SearchResult`` lists.
+        weights: Optional per-model weights keyed by model name.
+        model_name: Value for ``SearchResult.model`` on fused outputs.
+
+    Returns:
+        A single ranked list with ``model`` set to ``model_name``.
+    """
     if not result_lists:
         return []
 
@@ -102,26 +137,62 @@ def fuse_weighted(
     ]
 
 
+@dataclass
+class HybridConfig:
+    """Configuration bundle for ``HybridRetriever`` (UI-friendly).
+
+    Pass to ``HybridRetriever.from_config`` together with injected retrievers.
+    Search-time kwargs (``mode``, ``fusion_strategy``, ``weights``, ``rrf_k``)
+    may still override these defaults per query.
+    """
+
+    mode: str = "parallel"
+    fusion_strategy: str = "rrf"
+    candidate_factor: int = 3
+    weights: dict[str, float] | None = field(default=None)
+    rrf_k: int = 60
+
+
 class HybridRetriever(BaseRetriever):
     """Combine BM25 and embedding retrieval in serial or parallel modes.
 
-    Query handling: the same raw ``query_text`` is passed unchanged to each
-    sub-retriever.  Each sub-retriever applies its injected preprocessing
-    profile internally (``lexical_full`` for BM25, ``embedding_light`` for
-    embeddings) via ``PreprocessingManager.hybrid_bundle()``.
+    Explicit mode selection::
+
+        HybridRetriever(bm25, embedding, mode="parallel")
+        HybridRetriever(bm25, embedding, mode="serial")
+
+    Default ``mode`` is ``"parallel"`` (identical to omitting the argument).
+
+    Modes:
+        parallel — Run BM25 and embeddings independently, then fuse (RRF or
+            weighted). Use when you want both signals on the full corpus.
+        serial — Stage 1 retrieves ``candidate_k`` docs; stage 2 reranks only
+            those candidates. Use for faster reranking over a narrowed set.
+
+    Fusion (parallel mode only):
+        rrf — Reciprocal Rank Fusion (default, scale-free).
+        weighted — Min-max normalized score fusion with optional per-model weights.
     """
 
     model_name = config.MODEL_NAMES["hybrid"]
+
+    SUPPORTED_MODES: tuple[str, ...] = ("parallel", "serial")
+    SUPPORTED_FUSION_STRATEGIES: tuple[str, ...] = ("rrf", "weighted")
+    DEFAULT_MODE: str = "parallel"
+    DEFAULT_FUSION_STRATEGY: str = "rrf"
 
     def __init__(
         self,
         bm25_retriever: BM25Retriever,
         embedding_retriever: EmbeddingRetriever,
-        mode: str = "parallel",
-        fusion_strategy: str = "rrf",
+        mode: str = DEFAULT_MODE,
+        fusion_strategy: str = DEFAULT_FUSION_STRATEGY,
         candidate_factor: int = 3,
         fusion_ranker: Any | None = None,
     ) -> None:
+        self._validate_mode(mode)
+        self._validate_fusion_strategy(fusion_strategy)
+
         self._bm25_retriever = bm25_retriever
         self._embedding_retriever = embedding_retriever
         self._mode = mode
@@ -129,21 +200,74 @@ class HybridRetriever(BaseRetriever):
         self._candidate_factor = max(candidate_factor, 1)
         self._fusion_ranker = fusion_ranker
 
+    @classmethod
+    def from_config(
+        cls,
+        bm25_retriever: BM25Retriever,
+        embedding_retriever: EmbeddingRetriever,
+        config_bundle: HybridConfig,
+        fusion_ranker: Any | None = None,
+    ) -> HybridRetriever:
+        """Build a retriever from a ``HybridConfig`` and injected sub-retrievers."""
+        return cls(
+            bm25_retriever=bm25_retriever,
+            embedding_retriever=embedding_retriever,
+            mode=config_bundle.mode,
+            fusion_strategy=config_bundle.fusion_strategy,
+            candidate_factor=config_bundle.candidate_factor,
+            fusion_ranker=fusion_ranker,
+        )
+
+    @property
+    def mode(self) -> str:
+        """Configured hybrid mode (``parallel`` or ``serial``)."""
+        return self._mode
+
+    @property
+    def fusion_strategy(self) -> str:
+        """Configured fusion strategy for parallel mode (``rrf`` or ``weighted``)."""
+        return self._fusion_strategy
+
+    @property
+    def candidate_factor(self) -> int:
+        """Multiplier for serial-mode candidate pool size (``top_k * factor``)."""
+        return self._candidate_factor
+
+    @staticmethod
+    def _validate_mode(mode: str) -> None:
+        if mode not in HybridRetriever.SUPPORTED_MODES:
+            supported = ", ".join(HybridRetriever.SUPPORTED_MODES)
+            raise ValueError(
+                f"Unknown hybrid mode '{mode}'. Supported modes: {supported}"
+            )
+
+    @staticmethod
+    def _validate_fusion_strategy(fusion_strategy: str) -> None:
+        if fusion_strategy not in HybridRetriever.SUPPORTED_FUSION_STRATEGIES:
+            supported = ", ".join(HybridRetriever.SUPPORTED_FUSION_STRATEGIES)
+            raise ValueError(
+                f"Unknown fusion strategy '{fusion_strategy}'. "
+                f"Supported strategies: {supported}"
+            )
+
     def search(
         self,
         query_text: str,
         top_k: int = 10,
         **kwargs: Any,
     ) -> list[SearchResult]:
-        """Search by combining BM25 and embedding scores."""
+        """Search by combining BM25 and embedding scores.
+
+        Per-call ``mode`` and ``fusion_strategy`` kwargs override instance defaults.
+        """
         mode = kwargs.get("mode", self._mode)
+        self._validate_mode(mode)
         if mode == "parallel":
             return self._search_parallel(query_text, top_k, **kwargs)
         if mode == "serial":
             return self._search_serial(query_text, top_k, **kwargs)
-        raise ValueError(
-            f"Unknown hybrid mode '{mode}'. Supported modes: parallel, serial"
-        )
+        supported = ", ".join(self.SUPPORTED_MODES)
+        raise ValueError(f"Unknown hybrid mode '{mode}'. Supported modes: {supported}")
 
     def _search_parallel(
         self,
@@ -151,7 +275,7 @@ class HybridRetriever(BaseRetriever):
         top_k: int,
         **kwargs: Any,
     ) -> list[SearchResult]:
-        """Run BM25 and embedding in parallel; each retriever preprocesses independently."""
+        """Run BM25 and embedding in parallel, then fuse ranked lists."""
         candidate_k = max(top_k, kwargs.get("candidate_k", top_k))
         bm25_results = self._bm25_retriever.search(query_text, top_k=candidate_k)
         embedding_results = self._embedding_retriever.search(
@@ -173,6 +297,7 @@ class HybridRetriever(BaseRetriever):
         top_k: int,
         **kwargs: Any,
     ) -> list[SearchResult]:
+        """Retrieve candidates with stage 1, rerank with stage 2 within that set."""
         stage1 = kwargs.get("stage1", self._bm25_retriever.model_name)
         stage2 = kwargs.get("stage2", self._embedding_retriever.model_name)
         candidate_k = max(
@@ -215,6 +340,7 @@ class HybridRetriever(BaseRetriever):
             return self._fusion_ranker.fuse(result_lists, **kwargs)
 
         strategy = kwargs.get("fusion_strategy", self._fusion_strategy)
+        self._validate_fusion_strategy(strategy)
         if strategy == "rrf":
             return fuse_rrf(
                 result_lists,
@@ -227,8 +353,9 @@ class HybridRetriever(BaseRetriever):
                 weights=kwargs.get("weights"),
                 model_name=self.model_name,
             )
+        supported = ", ".join(self.SUPPORTED_FUSION_STRATEGIES)
         raise ValueError(
-            f"Unknown fusion strategy '{strategy}'. Supported strategies: rrf, weighted"
+            f"Unknown fusion strategy '{strategy}'. Supported strategies: {supported}"
         )
 
     def _finalize_hybrid_results(
