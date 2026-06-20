@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Information Retrieval System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Top Navigation -->
+  <header class="navbar" id="navbar">
+    <div class="navbar-left">
+      <button class="sidebar-toggle" id="sidebarToggle" aria-label="Toggle sidebar">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+      </button>
+      <div class="logo">
+        <div class="logo-icon">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/>
+            <path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <path d="M8 11h6M11 8v6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="logo-text">
+          <span class="logo-title">Information Retrieval System</span>
+          <span class="logo-sub">Academic Search Engine</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="navbar-center">
+      <div class="nav-indicator">
+        <span class="indicator-label">Dataset</span>
+        <span class="indicator-value" id="navDataset">—</span>
+      </div>
+      <div class="nav-divider"></div>
+      <div class="nav-indicator">
+        <span class="indicator-label">Model</span>
+        <span class="indicator-value" id="navModel">—</span>
+      </div>
+    </div>
+
+    <div class="navbar-right">
+      <button class="icon-btn" id="themeToggle" aria-label="Toggle theme">
+        <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+        <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+      </button>
+      <div class="profile-menu">
+        <button class="profile-btn" id="profileBtn">
+          <div class="avatar">IR</div>
+          <span>Researcher</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="profile-dropdown" id="profileDropdown">
+          <a href="#" class="dropdown-item">Profile Settings</a>
+          <a href="#" class="dropdown-item">Evaluation Mode</a>
+          <a href="#" class="dropdown-item">Documentation</a>
+          <div class="dropdown-divider"></div>
+          <a href="#" class="dropdown-item muted">University IR Project</a>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="app-layout">
+    <!-- Left Configuration Panel -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <h2>Search Configuration</h2>
+        <p>Configure dataset, model, and retrieval options</p>
+      </div>
+
+      <!-- Card 1: Dataset -->
+      <div class="config-card">
+        <div class="card-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+          Dataset Selection
+        </div>
+        <select id="datasetSelect" class="select-input"></select>
+        <div class="stats-grid">
+          <div class="stat-item">
+            <span class="stat-value" id="statDocs">—</span>
+            <span class="stat-label">Documents</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-value" id="statQueries">—</span>
+            <span class="stat-label">Queries</span>
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="useStub" />
+          <span>Demo mode (3 sample docs only — not the real dataset)</span>
+        </label>
+        <p class="field-hint" id="demoHint" hidden>
+          Demo mode skips the dataset and uses 3 hard-coded IR tutorial passages.
+          Uncheck this and click Build Index to search BEIR/NQ for real.
+        </p>
+        <div class="field-group">
+          <label for="docLimit">Document limit</label>
+          <input type="number" id="docLimit" class="text-input" value="1000" min="100" max="10000" step="100" />
+        </div>
+      </div>
+
+      <!-- Card 2: Retrieval Model -->
+      <div class="config-card">
+        <div class="card-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+          Retrieval Model
+        </div>
+        <div class="model-grid" id="modelGrid"></div>
+      </div>
+
+      <!-- Card 3: Search Mode -->
+      <div class="config-card">
+        <div class="card-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          Search Mode
+        </div>
+        <div class="segmented-control" id="searchModeControl">
+          <button class="segment active" data-mode="basic">Basic Search</button>
+          <button class="segment" data-mode="enhanced">Enhanced Search</button>
+        </div>
+        <p class="mode-desc" id="modeDesc">Uses only the selected retrieval model.</p>
+      </div>
+
+      <!-- Card 4: Advanced Options -->
+      <div class="config-card advanced-card hidden" id="advancedCard">
+        <div class="card-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+          Advanced Options
+        </div>
+        <div class="checkbox-list">
+          <label class="checkbox-row"><input type="checkbox" id="optSpell" checked /><span>Spell Correction</span></label>
+          <label class="checkbox-row"><input type="checkbox" id="optSynonym" /><span>Synonym Expansion</span></label>
+          <label class="checkbox-row"><input type="checkbox" id="optSuggestions" /><span>Query Suggestions</span></label>
+          <label class="checkbox-row"><input type="checkbox" id="optReformulation" checked /><span>Query Reformulation</span></label>
+        </div>
+      </div>
+
+      <!-- BM25 Settings -->
+      <div class="config-card bm25-card hidden" id="bm25Card">
+        <button class="expandable-header" id="bm25Toggle">
+          <div class="card-title">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
+            BM25 Parameters
+          </div>
+          <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="expandable-body" id="bm25Body">
+          <div class="slider-group">
+            <div class="slider-header">
+              <label for="bm25K1">k1 (term saturation)</label>
+              <span class="slider-value" id="bm25K1Value">1.5</span>
+            </div>
+            <input type="range" id="bm25K1" min="0.5" max="3.0" step="0.1" value="1.5" />
+          </div>
+          <div class="slider-group">
+            <div class="slider-header">
+              <label for="bm25B">b (length normalization)</label>
+              <span class="slider-value" id="bm25BValue">0.75</span>
+            </div>
+            <input type="range" id="bm25B" min="0.0" max="1.0" step="0.05" value="0.75" />
+          </div>
+        </div>
+      </div>
+
+      <button class="btn-primary build-btn" id="buildIndexBtn">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/></svg>
+        Build Index
+      </button>
+      <div class="index-status" id="indexStatus">
+        <span class="status-dot"></span>
+        <span>No index loaded</span>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <!-- Hero Search -->
+      <section class="hero-search">
+        <h1>Search Across Your Datasets</h1>
+        <p class="hero-subtitle">Retrieve the most relevant documents using advanced Information Retrieval models.</p>
+
+        <div class="search-box">
+          <svg class="search-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+          <input type="text" id="searchInput" placeholder="Enter your search query..." autocomplete="off" />
+          <button class="search-btn" id="searchBtn">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+            Search
+          </button>
+        </div>
+
+        <div class="query-chips">
+          <span class="chips-label">Suggested:</span>
+          <button class="chip" data-query="Machine Learning">Machine Learning</button>
+          <button class="chip" data-query="Information Retrieval">Information Retrieval</button>
+          <button class="chip" data-query="Deep Learning">Deep Learning</button>
+          <button class="chip" data-query="Neural Networks">Neural Networks</button>
+          <button class="chip" data-query="Natural Language Processing">Natural Language Processing</button>
+        </div>
+      </section>
+
+      <!-- Query Refinement Preview -->
+      <section class="refinement-preview hidden" id="refinementPreview">
+        <div class="refinement-card">
+          <div class="refinement-label">Original Query</div>
+          <div class="refinement-text" id="originalQuery">—</div>
+        </div>
+        <div class="refinement-arrow">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+        </div>
+        <div class="refinement-card refined">
+          <div class="refinement-label">Refined Query</div>
+          <div class="refinement-text" id="refinedQuery">—</div>
+        </div>
+      </section>
+
+      <!-- Empty State -->
+      <section class="empty-state" id="emptyState">
+        <div class="empty-illustration">
+          <svg width="120" height="120" viewBox="0 0 120 120" fill="none">
+            <circle cx="60" cy="60" r="50" stroke="currentColor" stroke-width="1.5" opacity="0.2"/>
+            <circle cx="52" cy="52" r="24" stroke="currentColor" stroke-width="2.5" opacity="0.5"/>
+            <path d="M70 70l18 18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" opacity="0.5"/>
+            <path d="M44 52h16M52 44v16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" opacity="0.3"/>
+          </svg>
+        </div>
+        <h3>Ready to Search</h3>
+        <p>Enter a query to start searching through the selected dataset.</p>
+      </section>
+
+      <!-- No Results State -->
+      <section class="no-results hidden" id="noResults">
+        <div class="empty-illustration">
+          <svg width="100" height="100" viewBox="0 0 100 100" fill="none">
+            <rect x="20" y="25" width="60" height="50" rx="6" stroke="currentColor" stroke-width="2" opacity="0.3"/>
+            <path d="M35 45h30M35 55h20" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.2"/>
+            <circle cx="70" cy="70" r="18" stroke="currentColor" stroke-width="2" opacity="0.4"/>
+            <path d="M64 64l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round" opacity="0.4"/>
+          </svg>
+        </div>
+        <h3>No Relevant Documents Found</h3>
+        <p>We couldn't find documents matching your query.</p>
+        <ul class="suggestions-list">
+          <li>Check spelling and try alternative terms</li>
+          <li>Use broader keywords</li>
+          <li>Enable Enhanced Search for query refinement</li>
+        </ul>
+      </section>
+
+      <!-- Search Results -->
+      <section class="results-section hidden" id="resultsSection">
+        <div class="results-header">
+          <h2>Search Results</h2>
+          <p class="results-count" id="resultsCount">0 relevant documents found</p>
+        </div>
+        <div class="results-list" id="resultsList"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Document Modal -->
+  <div class="modal-overlay hidden" id="docModal">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="modalTitle">Document</h3>
+        <button class="icon-btn" id="closeModal" aria-label="Close">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-meta" id="modalMeta"></div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="copyDocBtn">Copy Text</button>
+        <button class="btn-primary" id="closeModalBtn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast hidden" id="toast"></div>
+
+  <!-- Loading Overlay -->
+  <div class="loading-overlay hidden" id="loadingOverlay">
+    <div class="spinner"></div>
+    <p id="loadingText">Processing...</p>
+  </div>
+
+  <script src="/static/app.js?v=5"></script>
+</body>
+</html>

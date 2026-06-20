@@ -1,14 +1,15 @@
-"""Streamlit search UI for the IR system.
+"""Streamlit search UI (legacy) for the IR system.
 
-Launch
-------
+For the modern web dashboard, use::
+
+    python -m ui
+    # or: uvicorn ui.api:app --reload --port 8000
+
+Then open http://localhost:8000
+
+Launch Streamlit (legacy)::
     streamlit run ui/app.py
-
-Or::
-
-    python -m ui.app
 """
-
 from __future__ import annotations
 
 from typing import Any
@@ -35,6 +36,7 @@ def _init_session_state() -> None:
         "indexed_model": None,
         "indexed_doc_limit": None,
         "use_stub": False,
+        "preprocessing_profile": None,
         "query_refiner": create_query_refiner(),
         "ranking_service": RankingService(ranker=ScoreRanker()),
         "evaluator": EvaluationService(),
@@ -70,6 +72,9 @@ def _index_corpus(
     st.session_state.indexed_model = model
     st.session_state.indexed_doc_limit = doc_limit if not use_stub else 0
     st.session_state.use_stub = use_stub
+    st.session_state.preprocessing_profile = (
+        preprocessor.profile_label_for_model(model) if not use_stub else "stub_placeholder"
+    )
 
     count = len(st.session_state.documents)
     mode = "stub demo" if use_stub else config.DATASET_NAME
@@ -159,7 +164,10 @@ def _render_search_tab() -> None:
     if stub:
         st.warning("وضع العرض التجريبي (StubRetriever) — النتائج وهمية.")
     else:
-        st.success(f"فهرس جاهز: {doc_count:,} وثيقة · نموذج `{model}`")
+        profile = st.session_state.preprocessing_profile or "n/a"
+        st.success(
+            f"فهرس جاهز: {doc_count:,} وثيقة · نموذج `{model}` · ملف `{profile}`"
+        )
 
     query_text = st.text_input("الاستعلام", placeholder="what is information retrieval")
     col_a, col_b = st.columns(2)
@@ -281,8 +289,12 @@ def _render_sidebar() -> None:
             st.write(f"Model: `{st.session_state.indexed_model}`")
             if st.session_state.use_stub:
                 st.write("Mode: stub")
+                st.write("Preprocessing: stub_placeholder")
             else:
                 st.write(f"Docs: {len(st.session_state.documents or []):,}")
+                st.write(
+                    f"Preprocessing: `{st.session_state.preprocessing_profile or 'n/a'}`"
+                )
 
 
 def main() -> None:

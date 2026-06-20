@@ -6,4 +6,5 @@ sentence-transformers
 streamlit
 nltk
 pytest
-nltk
+fastapi
+uvicorn[standard]
