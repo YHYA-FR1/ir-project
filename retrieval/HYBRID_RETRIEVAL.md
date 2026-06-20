@@ -1,0 +1,198 @@
+# Hybrid Retrieval — Modes, Fusion, and UI Integration
+
+This document describes how `HybridRetriever` combines BM25 and embedding retrieval,
+how to select parallel vs. serial mode, and how fusion strategies work internally.
+
+**Owner:** Yahya (`retrieval/hybrid_retriever.py`)
+
+---
+
+## 1. Quick usage
+
+Retrievers must be injected (no dataset loading inside `HybridRetriever`):
+
+```python
+from retrieval.bm25_retriever import BM25Retriever
+from retrieval.embedding_retriever import EmbeddingRetriever
+from retrieval.hybrid_retriever import HybridRetriever, HybridConfig
+
+bm25 = BM25Retriever(documents)
+embedding = EmbeddingRetriever(documents)
+
+# Explicit mode (recommended for UI)
+parallel = HybridRetriever(bm25, embedding, mode="parallel")
+serial = HybridRetriever(bm25, embedding, mode="serial")
+
+# Default (backward compatible — same as mode="parallel")
+hybrid = HybridRetriever(bm25, embedding)
+
+# Config bundle (UI-friendly)
+cfg = HybridConfig(mode="serial", fusion_strategy="rrf", candidate_factor=3)
+hybrid = HybridRetriever.from_config(bm25, embedding, cfg)
+```
+
+Per-query overrides still work:
+
+```python
+hybrid.search("query", top_k=10, mode="serial")
+hybrid.search("query", top_k=10, fusion_strategy="weighted", weights={"bm25": 0.6, "embedding": 0.4})
+```
+
+---
+
+## 2. Parallel vs. serial modes
+
+### Parallel (`mode="parallel"`) — default
+
+```mermaid
+flowchart LR
+  Q[query_text] --> BM25[BM25Retriever.search]
+  Q --> EMB[EmbeddingRetriever.search]
+  BM25 --> FUSE[fuse_rrf or fuse_weighted]
+  EMB --> FUSE
+  FUSE --> OUT["SearchResult list model=hybrid"]
+```
+
+1. BM25 and embedding retrievers run **independently** on the full corpus.
+2. Each returns up to `candidate_k` results (default: `candidate_k = top_k`).
+3. Lists are merged via the configured fusion strategy (`rrf` or `weighted`).
+4. Output is trimmed to `top_k` with `model="hybrid"`.
+
+**When to use:** Best general-purpose hybrid; both lexical and semantic signals
+contribute on equal footing.
+
+### Serial (`mode="serial"`)
+
+```mermaid
+flowchart LR
+  Q[query_text] --> S1["Stage 1 e.g. BM25 candidate_k docs"]
+  S1 --> POOL[candidate doc_ids]
+  Q --> S2["Stage 2 e.g. Embedding scores all docs"]
+  S2 --> FILTER[keep only candidate_ids]
+  FILTER --> OUT["SearchResult list model=hybrid"]
+```
+
+1. **Stage 1** (default: BM25) retrieves `candidate_k = top_k * candidate_factor` documents.
+2. **Stage 2** (default: embedding) scores the corpus; only docs in the stage-1 pool are kept.
+3. Stage-2 ordering defines the final ranking (no score fusion in serial mode).
+4. Output is trimmed to `top_k` with `model="hybrid"`.
+
+**When to use:** Narrow a large corpus with a fast sparse retriever, then rerank
+with a slower dense model on a smaller candidate set.
+
+**Knobs:**
+
+| Parameter | Default | Description |
+|---|---|---|
+| `stage1` | `"bm25"` | First-stage model name |
+| `stage2` | `"embedding"` | Second-stage model name |
+| `candidate_factor` | `3` | `candidate_k = top_k * candidate_factor` |
+| `candidate_k` | computed | Override candidate pool size per search |
+
+---
+
+## 3. Fusion strategies (parallel mode only)
+
+Fusion logic lives in `hybrid_retriever.py` (`fuse_rrf`, `fuse_weighted`).
+It is **not** delegated to `ranking/fusion_ranker.py` unless an external
+`fusion_ranker` is explicitly injected.
+
+### Reciprocal Rank Fusion (RRF) — default
+
+**Formula:** for each document `d` appearing in any retriever list:
+
+```
+RRF(d) = sum over lists L:  1 / (k + rank_L(d))
+```
+
+- Default `k = 60` (override via `rrf_k` search kwarg or `HybridConfig.rrf_k`).
+- Uses **rank positions only**, not raw score magnitudes.
+- Documents ranked highly in **both** lists get the largest fused scores.
+- Ties break deterministically on `doc_id`.
+
+**When to use:** Default choice; robust when BM25 and embedding scores are on
+incomparable scales (typical case).
+
+**Limitations:**
+
+- Ignores score magnitude (a doc at rank 1 with score 0.01 vs 100 treated the same).
+- Large `k` dampens differences between ranks; small `k` amplifies top ranks.
+- Documents appearing in only one list can still rank highly if their rank is good.
+
+### Weighted fusion
+
+**Formula:**
+
+1. Min-max normalize each model's scores to [0, 1] per list.
+2. Combine: `fused(d) = sum_m weight_m * normalized_m(d)`
+3. Default weights: equal (`1 / num_models`) if `weights` omitted.
+
+**When to use:** When you trust raw score scales or have tuned per-model weights
+(e.g. favor BM25 for keyword-heavy queries).
+
+**Limitations:**
+
+- Sensitive to score distribution and outliers within each list.
+- If all scores in a list are equal, normalization assigns 1.0 to every doc in that list.
+- Requires sensible weights; no automatic calibration.
+
+---
+
+## 4. UI integration (backend preparation)
+
+The UI team can expose mode/fusion controls without backend changes by reading:
+
+```python
+HybridRetriever.SUPPORTED_MODES           # ("parallel", "serial")
+HybridRetriever.SUPPORTED_FUSION_STRATEGIES  # ("rrf", "weighted")
+HybridRetriever.DEFAULT_MODE              # "parallel"
+HybridRetriever.DEFAULT_FUSION_STRATEGY   # "rrf"
+```
+
+Suggested UI flow:
+
+1. User selects mode → build `HybridConfig(mode=selection)`.
+2. If parallel, optionally expose fusion strategy and weights.
+3. Construct: `HybridRetriever.from_config(bm25, embedding, config)`.
+4. Route search through existing `SearchEngine` with `model="hybrid"`.
+
+Instance properties for display/debug:
+
+- `hybrid.mode`
+- `hybrid.fusion_strategy`
+- `hybrid.candidate_factor`
+
+---
+
+## 5. Output contract
+
+All modes return `list[SearchResult]` with:
+
+- `doc_id: str`
+- `score: float` (Python float, not numpy)
+- `rank: int` (contiguous from 1)
+- `model: str` — always `"hybrid"`
+
+---
+
+## 6. Backward compatibility
+
+| Behavior | Status |
+|---|---|
+| `HybridRetriever(bm25, emb)` without `mode` | Same as `mode="parallel"` |
+| `search(..., mode=...)` per-call override | Supported |
+| Existing fusion defaults (`rrf`) | Unchanged |
+| `SearchResult` format | Unchanged |
+| Ranking order for default parallel+rrf | Unchanged |
+
+---
+
+## 7. Related files
+
+| File | Role |
+|---|---|
+| `retrieval/hybrid_retriever.py` | Implementation |
+| `retrieval/bm25_retriever.py` | Sparse sub-retriever |
+| `retrieval/embedding_retriever.py` | Dense sub-retriever |
+| `tests/test_hybrid_retriever.py` | Core hybrid tests |
+| `tests/test_hybrid_modes.py` | Mode selector & config tests |
