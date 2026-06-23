@@ -138,9 +138,22 @@ incomparable scales (typical case).
 
 ---
 
-## 4. UI integration (backend preparation)
+## 4. UI integration
 
-The UI team can expose mode/fusion controls without backend changes by reading:
+The web dashboard exposes hybrid controls when the **Hybrid** model is selected:
+
+- **Pipeline mode:** Parallel | Serial (`#hybridModeControl`)
+- **Fusion strategy:** RRF | Weighted (parallel mode only)
+- **Candidate factor:** serial-mode slider (`candidate_k = top_k × factor`)
+- **Documentation:** sidebar link → `GET /api/docs/hybrid` (markdown from this file)
+
+Backend wiring:
+
+- `IndexRequest` / `POST /api/index` accept `hybrid_mode`, `fusion_strategy`, `hybrid_candidate_factor`, `rrf_k`
+- `HybridRetriever.from_config(HybridConfig(...))` is used at index build time
+- `/api/status` returns active hybrid settings for stale-index detection
+
+Constants for validation:
 
 ```python
 HybridRetriever.SUPPORTED_MODES           # ("parallel", "serial")
@@ -149,18 +162,7 @@ HybridRetriever.DEFAULT_MODE              # "parallel"
 HybridRetriever.DEFAULT_FUSION_STRATEGY   # "rrf"
 ```
 
-Suggested UI flow:
-
-1. User selects mode → build `HybridConfig(mode=selection)`.
-2. If parallel, optionally expose fusion strategy and weights.
-3. Construct: `HybridRetriever.from_config(bm25, embedding, config)`.
-4. Route search through existing `SearchEngine` with `model="hybrid"`.
-
-Instance properties for display/debug:
-
-- `hybrid.mode`
-- `hybrid.fusion_strategy`
-- `hybrid.candidate_factor`
+CLI (`main.py`) also accepts `--hybrid-mode` and `--hybrid-fusion` when `--model hybrid`.
 
 ---
 

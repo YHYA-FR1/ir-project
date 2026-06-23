@@ -106,10 +106,78 @@ function populateModels() {
     card.addEventListener('click', () => selectModel(model.id));
     grid.appendChild(card);
   });
+  toggleHybridCard(usesHybridParams(state.selectedModel));
+  if (state.config?.hybrid_options?.defaults) {
+    const d = state.config.hybrid_options.defaults;
+    setHybridMode(d.mode || 'parallel');
+    setHybridFusion(d.fusion_strategy || 'rrf');
+    if (d.candidate_factor != null) {
+      $('#hybridCandidateFactor').value = d.candidate_factor;
+      $('#hybridCandidateValue').textContent = String(d.candidate_factor);
+    }
+  }
 }
 
 function usesBm25Params(modelId) {
-  return modelId === 'bm25' || modelId.startsWith('hybrid');
+  return modelId === 'bm25' || modelId === 'hybrid' || modelId.startsWith('hybrid');
+}
+
+function usesHybridParams(modelId) {
+  return modelId === 'hybrid' || modelId.startsWith('hybrid');
+}
+
+function getHybridMode() {
+  const active = $('#hybridModeControl .segment.active');
+  return active?.dataset.mode || 'parallel';
+}
+
+function getHybridFusion() {
+  const active = $('#hybridFusionControl .segment.active');
+  return active?.dataset.fusion || 'rrf';
+}
+
+function toggleHybridCard(showCard) {
+  const card = $('#hybridCard');
+  if (showCard) show(card);
+  else hide(card);
+  syncHybridFieldVisibility();
+}
+
+function syncHybridFieldVisibility() {
+  const mode = getHybridMode();
+  const fusionField = $('#hybridFusionField');
+  const candidateField = $('#hybridCandidateField');
+  const modeHint = $('#hybridModeHint');
+
+  if (mode === 'serial') {
+    hide(fusionField);
+    show(candidateField);
+    modeHint.textContent =
+      'BM25 narrows candidates, then embeddings rerank the pool (no score fusion).';
+  } else {
+    show(fusionField);
+    hide(candidateField);
+    modeHint.textContent = 'BM25 + embeddings run independently, then fused.';
+  }
+}
+
+function setHybridMode(mode) {
+  $$('#hybridModeControl .segment').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mode === mode);
+  });
+  syncHybridFieldVisibility();
+  if (usesHybridParams(state.selectedModel)) {
+    markIndexStale('Hybrid mode changed — rebuild index to apply');
+  }
+}
+
+function setHybridFusion(fusion) {
+  $$('#hybridFusionControl .segment').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.fusion === fusion);
+  });
+  if (usesHybridParams(state.selectedModel) && getHybridMode() === 'parallel') {
+    markIndexStale('Fusion strategy changed — rebuild index to apply');
+  }
 }
 
 function selectModel(modelId) {
@@ -119,6 +187,7 @@ function selectModel(modelId) {
   });
   $('#navModel').textContent = formatModelLabel(modelId);
   toggleBm25Card(usesBm25Params(modelId));
+  toggleHybridCard(usesHybridParams(modelId));
   markIndexStale('Model changed — rebuild index to apply');
 }
 
@@ -181,6 +250,25 @@ function bindEvents() {
   $('#bm25B').addEventListener('input', (e) => {
     $('#bm25BValue').textContent = parseFloat(e.target.value).toFixed(2);
     if (usesBm25Params(state.selectedModel)) markIndexStale('BM25 b changed — rebuild index');
+  });
+
+  $$('#hybridModeControl .segment').forEach((btn) => {
+    btn.addEventListener('click', () => setHybridMode(btn.dataset.mode));
+  });
+  $$('#hybridFusionControl .segment').forEach((btn) => {
+    btn.addEventListener('click', () => setHybridFusion(btn.dataset.fusion));
+  });
+  $('#hybridCandidateFactor').addEventListener('input', (e) => {
+    $('#hybridCandidateValue').textContent = e.target.value;
+    if (usesHybridParams(state.selectedModel)) {
+      markIndexStale('Hybrid candidate factor changed — rebuild index');
+    }
+  });
+  $('#hybridDocsBtn').addEventListener('click', openHybridDocs);
+  $('#closeHybridDocs').addEventListener('click', closeHybridDocs);
+  $('#closeHybridDocsBtn').addEventListener('click', closeHybridDocs);
+  $('#hybridDocsModal').addEventListener('click', (e) => {
+    if (e.target.id === 'hybridDocsModal') closeHybridDocs();
   });
 
   $('#buildIndexBtn').addEventListener('click', buildIndex);
@@ -275,6 +363,45 @@ function formatBm25Params(status) {
   return ` · k1=${status.bm25_k1} b=${status.bm25_b}`;
 }
 
+function formatHybridParams(status) {
+  if (!usesHybridParams(status.model) || !status.hybrid_mode) return '';
+  const parts = [status.hybrid_mode];
+  if (status.hybrid_mode === 'parallel' && status.fusion_strategy) {
+    parts.push(status.fusion_strategy);
+  }
+  if (status.hybrid_mode === 'serial' && status.hybrid_candidate_factor) {
+    parts.push(`×${status.hybrid_candidate_factor}`);
+  }
+  return ` · ${parts.join(' · ')}`;
+}
+
+function applyHybridStatus(status) {
+  if (!usesHybridParams(status.model)) return;
+  if (status.hybrid_mode) setHybridMode(status.hybrid_mode);
+  if (status.fusion_strategy) setHybridFusion(status.fusion_strategy);
+  if (status.hybrid_candidate_factor != null) {
+    $('#hybridCandidateFactor').value = status.hybrid_candidate_factor;
+    $('#hybridCandidateValue').textContent = String(status.hybrid_candidate_factor);
+  }
+}
+
+async function openHybridDocs() {
+  const modal = $('#hybridDocsModal');
+  const body = $('#hybridDocsBody');
+  show(modal);
+  body.textContent = 'Loading…';
+  try {
+    const data = await api('/api/docs/hybrid');
+    body.textContent = data.markdown;
+  } catch (err) {
+    body.textContent = `Could not load documentation: ${err.message}`;
+  }
+}
+
+function closeHybridDocs() {
+  hide($('#hybridDocsModal'));
+}
+
 async function refreshStatus() {
   try {
     const status = await api('/api/status');
@@ -282,7 +409,7 @@ async function refreshStatus() {
       state.indexed = true;
       const label = status.use_stub
         ? `Demo · ${formatModelLabel(status.model)} · 3 sample docs`
-        : `Index ready · ${formatModelLabel(status.model)} · ${status.doc_count.toLocaleString()} docs · ${status.preprocessing_profile}${formatBm25Params(status)}`;
+        : `Index ready · ${formatModelLabel(status.model)} · ${status.doc_count.toLocaleString()} docs · ${status.preprocessing_profile}${formatBm25Params(status)}${formatHybridParams(status)}`;
       setIndexStatus(label, true);
       $('#navDataset').textContent = formatDatasetLabel(status.dataset);
       $('#navModel').textContent = formatModelLabel(status.model);
@@ -295,6 +422,7 @@ async function refreshStatus() {
         $('#bm25B').value = status.bm25_b;
         $('#bm25BValue').textContent = Number(status.bm25_b).toFixed(2);
       }
+      applyHybridStatus(status);
     } else if (status.indexed) {
       state.indexed = false;
       setIndexStatus('Sidebar settings changed — click Build Index', false, true);
@@ -313,6 +441,7 @@ function selectModelCard(modelId) {
     c.classList.toggle('selected', c.dataset.model === modelId);
   });
   toggleBm25Card(usesBm25Params(modelId));
+  toggleHybridCard(usesHybridParams(modelId));
 }
 
 function currentIndexSettings() {
@@ -323,6 +452,9 @@ function currentIndexSettings() {
     use_stub: $('#useStub').checked,
     bm25_k1: parseFloat($('#bm25K1').value),
     bm25_b: parseFloat($('#bm25B').value),
+    hybrid_mode: getHybridMode(),
+    fusion_strategy: getHybridFusion(),
+    hybrid_candidate_factor: parseInt($('#hybridCandidateFactor').value, 10),
   };
 }
 
@@ -335,6 +467,18 @@ function indexSettingsMatch(status) {
   if (usesBm25Params(cur.model)) {
     if (Math.abs(cur.bm25_k1 - (status.bm25_k1 ?? 1.5)) > 0.01) return false;
     if (Math.abs(cur.bm25_b - (status.bm25_b ?? 0.75)) > 0.01) return false;
+  }
+  if (usesHybridParams(cur.model)) {
+    if (cur.hybrid_mode !== (status.hybrid_mode ?? 'parallel')) return false;
+    if (cur.hybrid_mode === 'parallel' && cur.fusion_strategy !== (status.fusion_strategy ?? 'rrf')) {
+      return false;
+    }
+    if (
+      cur.hybrid_mode === 'serial'
+      && cur.hybrid_candidate_factor !== (status.hybrid_candidate_factor ?? 3)
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -375,6 +519,10 @@ function indexPayload() {
     bm25_k1: parseFloat($('#bm25K1').value),
     bm25_b: parseFloat($('#bm25B').value),
     use_stub: $('#useStub').checked,
+    hybrid_mode: getHybridMode(),
+    fusion_strategy: getHybridFusion(),
+    hybrid_candidate_factor: parseInt($('#hybridCandidateFactor').value, 10),
+    rrf_k: state.config?.hybrid_options?.defaults?.rrf_k ?? 60,
   };
 }
 
@@ -387,7 +535,7 @@ async function buildIndexInternal() {
     state.indexed = true;
     const label = result.use_stub
       ? `Demo · ${formatModelLabel(result.model)} · 3 sample docs`
-      : `Index ready · ${formatModelLabel(result.model)} · ${result.doc_count.toLocaleString()} docs · ${result.preprocessing_profile}`;
+      : `Index ready · ${formatModelLabel(result.model)} · ${result.doc_count.toLocaleString()} docs · ${result.preprocessing_profile}${formatBm25Params(result)}${formatHybridParams(result)}`;
     setIndexStatus(label, true);
     $('#navDataset').textContent = formatDatasetLabel(result.dataset);
     $('#navModel').textContent = formatModelLabel(result.model);
@@ -506,11 +654,14 @@ async function performSearch() {
 
 function renderResults(data) {
   const modelLabel = formatModelLabel(data.model);
+  const hybridNote = data.hybrid
+    ? ` · ${data.hybrid.mode}${data.hybrid.mode === 'parallel' ? ` · ${data.hybrid.fusion_strategy}` : ` · pool×${data.hybrid.candidate_factor}`}`
+    : '';
   const sourceNote = data.use_stub
     ? ' · Demo data (not real dataset)'
     : ` · ${formatDatasetLabel(data.dataset)}`;
   $('#resultsCount').textContent =
-    `${data.total} result${data.total !== 1 ? 's' : ''} · ${modelLabel}${sourceNote}`;
+    `${data.total} result${data.total !== 1 ? 's' : ''} · ${modelLabel}${hybridNote}${sourceNote}`;
   const list = $('#resultsList');
   list.innerHTML = '';
 

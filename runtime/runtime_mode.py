@@ -40,6 +40,10 @@ class RuntimeConfig:
     top_k: int = config.DEFAULT_TOP_K
     dataset_name: str = config.DATASET_NAME
     verbose: bool = True
+    hybrid_mode: str = config.HYBRID_PARAMS["mode"]
+    hybrid_fusion: str = config.HYBRID_PARAMS["fusion_strategy"]
+    hybrid_candidate_factor: int = config.HYBRID_PARAMS["candidate_factor"]
+    hybrid_rrf_k: int = config.HYBRID_PARAMS["rrf_k"]
 
     def effective_doc_limit(self) -> int | None:
         """Return the active document limit (user override, else mode default)."""

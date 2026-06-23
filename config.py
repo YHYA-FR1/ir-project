@@ -48,6 +48,14 @@ BM25_PARAMS = {
     "b": 0.75,
 }
 
+# Hybrid retrieval defaults (CLI runtime + docs reference)
+HYBRID_PARAMS = {
+    "mode": "parallel",
+    "fusion_strategy": "rrf",
+    "candidate_factor": 3,
+    "rrf_k": 60,
+}
+
 # Level-2 query refinement (deterministic; optional WordNet synonyms)
 QUERY_REFINEMENT = {
     "enable_spell_correction": True,

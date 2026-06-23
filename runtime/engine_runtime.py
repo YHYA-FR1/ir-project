@@ -45,6 +45,11 @@ def _build_retriever(
     model_name: str,
     documents: list[Document],
     preprocessing: PreprocessingManager,
+    *,
+    hybrid_mode: str | None = None,
+    hybrid_fusion: str | None = None,
+    hybrid_candidate_factor: int | None = None,
+    hybrid_rrf_k: int | None = None,
 ) -> Any:
     """Instantiate and fit the requested retriever on the provided corpus.
 
@@ -73,12 +78,18 @@ def _build_retriever(
     if model_name == config.MODEL_NAMES["hybrid"]:
         from retrieval.bm25_retriever import BM25Retriever
         from retrieval.embedding_retriever import EmbeddingRetriever
-        from retrieval.hybrid_retriever import HybridRetriever
+        from retrieval.hybrid_retriever import HybridConfig, HybridRetriever
 
         bundle = preprocessing.hybrid_bundle()
         bm25 = BM25Retriever(documents, text_profile=bundle.lexical)
         emb = EmbeddingRetriever(documents, text_profile=bundle.embedding)
-        return HybridRetriever(bm25, emb, fusion_strategy="rrf")
+        hybrid_cfg = HybridConfig(
+            mode=hybrid_mode or config.HYBRID_PARAMS["mode"],
+            fusion_strategy=hybrid_fusion or config.HYBRID_PARAMS["fusion_strategy"],
+            candidate_factor=hybrid_candidate_factor or config.HYBRID_PARAMS["candidate_factor"],
+            rrf_k=hybrid_rrf_k or config.HYBRID_PARAMS["rrf_k"],
+        )
+        return HybridRetriever.from_config(bm25, emb, hybrid_cfg)
 
     raise ValueError(
         f"Unknown model {model_name!r}. "
@@ -204,7 +215,15 @@ class EngineRuntime:
         # ── 3. Retriever + SearchEngine ───────────────────────────────
         self._log(f"2. Building retriever ({model}) …")
         t0 = time.monotonic()
-        retriever = _build_retriever(model, documents, preprocessing)
+        retriever = _build_retriever(
+            model,
+            documents,
+            preprocessing,
+            hybrid_mode=self._cfg.hybrid_mode,
+            hybrid_fusion=self._cfg.hybrid_fusion,
+            hybrid_candidate_factor=self._cfg.hybrid_candidate_factor,
+            hybrid_rrf_k=self._cfg.hybrid_rrf_k,
+        )
         self._validate_no_stub_leakage(retriever)
         engine = SearchEngine(retrievers={model: retriever})
         self._log(f"   Retriever ready ({time.monotonic() - t0:.1f}s)")

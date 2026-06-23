@@ -54,17 +54,11 @@ MODEL_CATALOG: dict[str, dict[str, str]] = {
         "description": "Dense semantic retrieval via sentence embeddings.",
         "icon": "cpu",
     },
-    "hybrid-parallel": {
-        "id": "hybrid-parallel",
-        "label": "Hybrid Parallel",
-        "description": "BM25 + embeddings fused in parallel with reciprocal rank fusion.",
+    "hybrid": {
+        "id": "hybrid",
+        "label": "Hybrid",
+        "description": "BM25 + embeddings with configurable parallel/serial pipeline and fusion.",
         "icon": "git-merge",
-    },
-    "hybrid-sequential": {
-        "id": "hybrid-sequential",
-        "label": "Hybrid Sequential",
-        "description": "Two-stage pipeline: lexical candidates then semantic reranking.",
-        "icon": "arrow-right-circle",
     },
 }
 
@@ -122,6 +116,10 @@ class IndexRequest:
     bm25_k1: float = 1.5
     bm25_b: float = 0.75
     use_stub: bool = False
+    hybrid_mode: str = config.HYBRID_PARAMS["mode"]
+    fusion_strategy: str = config.HYBRID_PARAMS["fusion_strategy"]
+    hybrid_candidate_factor: int = config.HYBRID_PARAMS["candidate_factor"]
+    rrf_k: int = config.HYBRID_PARAMS["rrf_k"]
 
 
 @dataclass
@@ -144,6 +142,9 @@ class IndexedState:
     bm25_k1: float | None = None
     bm25_b: float | None = None
     hybrid_mode: str | None = None
+    fusion_strategy: str | None = None
+    hybrid_candidate_factor: int | None = None
+    rrf_k: int | None = None
 
 
 class IRWebService:
@@ -188,6 +189,9 @@ class IRWebService:
             "bm25_k1": self._state.bm25_k1,
             "bm25_b": self._state.bm25_b,
             "hybrid_mode": self._state.hybrid_mode,
+            "fusion_strategy": self._state.fusion_strategy,
+            "hybrid_candidate_factor": self._state.hybrid_candidate_factor,
+            "rrf_k": self._state.rrf_k,
         }
 
     def get_dataset_stats(self, dataset: str, doc_limit: int = 1000) -> dict[str, Any]:
@@ -216,6 +220,7 @@ class IRWebService:
 
     def build_index(self, request: IndexRequest) -> IndexedState:
         with self._lock:
+            request = _normalize_index_request(request)
             preprocessing = create_preprocessing_manager("integrated")
 
             if request.use_stub:
@@ -225,9 +230,14 @@ class IRWebService:
                 self._documents = list(STUB_DEMO_DOCUMENTS)
                 self._doc_map = {doc.doc_id: doc for doc in self._documents}
                 profile = "stub_placeholder"
-                hybrid_mode = None
-                bm25_k1 = None
-                bm25_b = None
+                hybrid_mode = request.hybrid_mode if model_key == "hybrid" else None
+                hybrid_fusion = request.fusion_strategy if model_key == "hybrid" else None
+                hybrid_candidate_factor = (
+                    request.hybrid_candidate_factor if model_key == "hybrid" else None
+                )
+                rrf_k = request.rrf_k if model_key == "hybrid" else None
+                bm25_k1 = request.bm25_k1 if model_key in ("bm25", "hybrid") else None
+                bm25_b = request.bm25_b if model_key in ("bm25", "hybrid") else None
             else:
                 documents = load_documents(
                     dataset_name=request.dataset,
@@ -236,12 +246,18 @@ class IRWebService:
                 if not documents:
                     raise DatasetLoadError("No documents returned from the dataset loader.")
 
-                retriever, profile, hybrid_mode, bm25_k1, bm25_b = _build_retriever_for_ui(
-                    model_id=request.model,
-                    documents=documents,
-                    preprocessing=preprocessing,
-                    bm25_k1=request.bm25_k1,
-                    bm25_b=request.bm25_b,
+                retriever, profile, hybrid_mode, hybrid_fusion, hybrid_candidate_factor, rrf_k, bm25_k1, bm25_b = (
+                    _build_retriever_for_ui(
+                        model_id=request.model,
+                        documents=documents,
+                        preprocessing=preprocessing,
+                        bm25_k1=request.bm25_k1,
+                        bm25_b=request.bm25_b,
+                        hybrid_mode=request.hybrid_mode,
+                        fusion_strategy=request.fusion_strategy,
+                        hybrid_candidate_factor=request.hybrid_candidate_factor,
+                        rrf_k=request.rrf_k,
+                    )
                 )
                 self._documents = documents
                 self._doc_map = {doc.doc_id: doc for doc in documents}
@@ -271,6 +287,9 @@ class IRWebService:
                 bm25_k1=bm25_k1,
                 bm25_b=bm25_b,
                 hybrid_mode=hybrid_mode,
+                fusion_strategy=hybrid_fusion,
+                hybrid_candidate_factor=hybrid_candidate_factor,
+                rrf_k=rrf_k,
             )
             return self._state
 
@@ -335,7 +354,7 @@ class IRWebService:
         ranked = self._ranker.rank(raw_results)
         display_model = self._state.model if self._state else self._active_model
 
-        return {
+        payload: dict[str, Any] = {
             "query": original_query,
             "search_query": search_query,
             "refinement": refinement_payload,
@@ -353,6 +372,46 @@ class IRWebService:
             "use_stub": self._state.use_stub if self._state else False,
             "dataset": self._state.dataset if self._state else None,
         }
+        if self._state and _resolve_model_key(self._state.model) == "hybrid":
+            payload["hybrid"] = {
+                "mode": self._state.hybrid_mode,
+                "fusion_strategy": self._state.fusion_strategy,
+                "candidate_factor": self._state.hybrid_candidate_factor,
+                "rrf_k": self._state.rrf_k,
+            }
+        return payload
+
+
+def _normalize_index_request(request: IndexRequest) -> IndexRequest:
+    """Map legacy hybrid model ids and validate hybrid settings."""
+    from dataclasses import replace
+
+    from retrieval.hybrid_retriever import HybridRetriever
+
+    model = request.model
+    hybrid_mode = request.hybrid_mode
+    if model == "hybrid-parallel":
+        model = "hybrid"
+        hybrid_mode = "parallel"
+    elif model == "hybrid-sequential":
+        model = "hybrid"
+        hybrid_mode = "serial"
+
+    if model == "hybrid":
+        if hybrid_mode not in HybridRetriever.SUPPORTED_MODES:
+            raise ValueError(
+                f"Unknown hybrid mode {hybrid_mode!r}. "
+                f"Valid: {list(HybridRetriever.SUPPORTED_MODES)}"
+            )
+        if request.fusion_strategy not in HybridRetriever.SUPPORTED_FUSION_STRATEGIES:
+            raise ValueError(
+                f"Unknown fusion strategy {request.fusion_strategy!r}. "
+                f"Valid: {list(HybridRetriever.SUPPORTED_FUSION_STRATEGIES)}"
+            )
+        if request.hybrid_candidate_factor < 1:
+            raise ValueError("hybrid_candidate_factor must be >= 1")
+
+    return replace(request, model=model, hybrid_mode=hybrid_mode)
 
 
 def _resolve_model_key(model_id: str) -> str:
@@ -371,11 +430,15 @@ def _build_retriever_for_ui(
     preprocessing: PreprocessingManager,
     bm25_k1: float,
     bm25_b: float,
-) -> tuple[Any, str, str | None, float | None, float | None]:
+    hybrid_mode: str = config.HYBRID_PARAMS["mode"],
+    fusion_strategy: str = config.HYBRID_PARAMS["fusion_strategy"],
+    hybrid_candidate_factor: int = config.HYBRID_PARAMS["candidate_factor"],
+    rrf_k: int = config.HYBRID_PARAMS["rrf_k"],
+) -> tuple[Any, str, str | None, str | None, int | None, int | None, float | None, float | None]:
     """Build retriever with UI-specific model variants."""
     if model_id == "tfidf":
         retriever = _build_retriever(config.MODEL_NAMES["tfidf"], documents, preprocessing)
-        return retriever, preprocessing.profile_label_for_model("tfidf"), None, None, None
+        return retriever, preprocessing.profile_label_for_model("tfidf"), None, None, None, None, None, None
 
     if model_id == "bm25":
         from retrieval.bm25_retriever import BM25Retriever
@@ -386,18 +449,17 @@ def _build_retriever_for_ui(
             k1=bm25_k1,
             b=bm25_b,
         )
-        return retriever, preprocessing.profile_label_for_model("bm25"), None, bm25_k1, bm25_b
+        return retriever, preprocessing.profile_label_for_model("bm25"), None, None, None, None, bm25_k1, bm25_b
 
     if model_id == "embedding":
         retriever = _build_retriever(config.MODEL_NAMES["embedding"], documents, preprocessing)
-        return retriever, preprocessing.profile_label_for_model("embedding"), None, None, None
+        return retriever, preprocessing.profile_label_for_model("embedding"), None, None, None, None, None, None
 
-    if model_id in ("hybrid-parallel", "hybrid-sequential"):
+    if model_id == "hybrid":
         from retrieval.bm25_retriever import BM25Retriever
         from retrieval.embedding_retriever import EmbeddingRetriever
-        from retrieval.hybrid_retriever import HybridRetriever
+        from retrieval.hybrid_retriever import HybridConfig, HybridRetriever
 
-        mode = "parallel" if model_id == "hybrid-parallel" else "serial"
         bundle = preprocessing.hybrid_bundle()
         bm25 = BM25Retriever(
             documents,
@@ -406,9 +468,24 @@ def _build_retriever_for_ui(
             b=bm25_b,
         )
         emb = EmbeddingRetriever(documents, text_profile=bundle.embedding)
-        retriever = HybridRetriever(bm25, emb, mode=mode, fusion_strategy="rrf")
+        hybrid_cfg = HybridConfig(
+            mode=hybrid_mode,
+            fusion_strategy=fusion_strategy,
+            candidate_factor=hybrid_candidate_factor,
+            rrf_k=rrf_k,
+        )
+        retriever = HybridRetriever.from_config(bm25, emb, hybrid_cfg)
         profile = preprocessing.profile_label_for_model("hybrid")
-        return retriever, profile, mode, bm25_k1, bm25_b
+        return (
+            retriever,
+            profile,
+            hybrid_mode,
+            fusion_strategy,
+            hybrid_candidate_factor,
+            rrf_k,
+            bm25_k1,
+            bm25_b,
+        )
 
     raise ValueError(f"Unknown model {model_id!r}")
 

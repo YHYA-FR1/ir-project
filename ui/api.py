@@ -62,6 +62,10 @@ class IndexPayload(BaseModel):
     bm25_k1: float = Field(default=1.5, ge=0.5, le=3.0)
     bm25_b: float = Field(default=0.75, ge=0.0, le=1.0)
     use_stub: bool = False
+    hybrid_mode: Literal["parallel", "serial"] = "parallel"
+    fusion_strategy: Literal["rrf", "weighted"] = "rrf"
+    hybrid_candidate_factor: int = Field(default=3, ge=1, le=10)
+    rrf_k: int = Field(default=60, ge=1, le=200)
 
 
 class SearchPayload(BaseModel):
@@ -93,12 +97,31 @@ async def root() -> FileResponse:
 
 @app.get("/api/config")
 async def get_config() -> dict[str, Any]:
+    from retrieval.hybrid_retriever import HybridConfig, HybridRetriever
+
+    hybrid_defaults = HybridConfig()
     return {
         "datasets": list(AVAILABLE_DATASETS.values()),
         "models": list(MODEL_CATALOG.values()),
         "default_top_k": 10,
         "bm25_defaults": {"k1": 1.5, "b": 0.75},
+        "hybrid_options": {
+            "modes": list(HybridRetriever.SUPPORTED_MODES),
+            "fusion_strategies": list(HybridRetriever.SUPPORTED_FUSION_STRATEGIES),
+            "defaults": {
+                "mode": HybridRetriever.DEFAULT_MODE,
+                "fusion_strategy": HybridRetriever.DEFAULT_FUSION_STRATEGY,
+                "candidate_factor": hybrid_defaults.candidate_factor,
+                "rrf_k": hybrid_defaults.rrf_k,
+            },
+        },
     }
+
+
+@app.get("/api/docs/hybrid")
+async def hybrid_docs() -> dict[str, str]:
+    doc_path = Path(__file__).resolve().parent.parent / "retrieval" / "HYBRID_RETRIEVAL.md"
+    return {"markdown": doc_path.read_text(encoding="utf-8")}
 
 
 @app.get("/api/datasets/{dataset_id:path}/stats")
@@ -136,6 +159,10 @@ async def build_index(payload: IndexPayload) -> dict[str, Any]:
                 bm25_k1=payload.bm25_k1,
                 bm25_b=payload.bm25_b,
                 use_stub=payload.use_stub,
+                hybrid_mode=payload.hybrid_mode,
+                fusion_strategy=payload.fusion_strategy,
+                hybrid_candidate_factor=payload.hybrid_candidate_factor,
+                rrf_k=payload.rrf_k,
             )
         )
     except DatasetLoadError as exc:
@@ -153,6 +180,10 @@ async def build_index(payload: IndexPayload) -> dict[str, Any]:
         "query_count": state.query_count,
         "preprocessing_profile": state.preprocessing_profile,
         "use_stub": state.use_stub,
+        "hybrid_mode": state.hybrid_mode,
+        "fusion_strategy": state.fusion_strategy,
+        "hybrid_candidate_factor": state.hybrid_candidate_factor,
+        "rrf_k": state.rrf_k,
     }
 
 

@@ -77,6 +77,18 @@ def _parse_args() -> argparse.Namespace:
         metavar="N",
         help="Query limit when --benchmark is set.",
     )
+    parser.add_argument(
+        "--hybrid-mode",
+        choices=["parallel", "serial"],
+        default=None,
+        help="Hybrid pipeline mode (only when --model hybrid).",
+    )
+    parser.add_argument(
+        "--hybrid-fusion",
+        choices=["rrf", "weighted"],
+        default=None,
+        help="Hybrid fusion strategy for parallel mode (only when --model hybrid).",
+    )
     return parser.parse_args()
 
 
@@ -102,6 +114,8 @@ if __name__ == "__main__":
             doc_limit=args.doc_limit,
             query_limit=args.query_limit,
             top_k=args.top_k,
+            hybrid_mode=args.hybrid_mode or config.HYBRID_PARAMS["mode"],
+            hybrid_fusion=args.hybrid_fusion or config.HYBRID_PARAMS["fusion_strategy"],
         )
 
         runtime = EngineRuntime(mode=args.mode, cfg=cfg)
