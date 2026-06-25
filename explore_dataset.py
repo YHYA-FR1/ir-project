@@ -1,4 +1,4 @@
-"""Explore BEIR/NQ samples via the centralized dataset loader."""
+"""Explore Touché 2020 v2 samples via the centralized dataset loader."""
 
 from __future__ import annotations
 

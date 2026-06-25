@@ -16,11 +16,13 @@ from indexing.artifact_io import (
     verify_artifact_manifest,
 )
 from indexing.bm25_index import BM25_ARTIFACT_STEM
-from indexing.tfidf_index import TFIDF_ARTIFACT_STEM
+from indexing.tfidf_index import TFIDF_ARTIFACT_STEM, TFIDF_VECTORIZER_FINGERPRINT
 from utils.schemas import Document
 
 METADATA_FILENAME = "metadata.json"
 CacheStartMode = Literal["cold", "warm"]
+
+EMBEDDING_POOLING_STRATEGY = "sentence_transformer_mean"
 
 
 @dataclass(frozen=True)
@@ -29,23 +31,51 @@ class IndexCacheKey:
 
     model: str
     dataset_name: str
+    dataset_split: str
     corpus_fingerprint: str
     lexical_profile: str
     doc_count: int
     cache_version: int = config.INDEX_CACHE_VERSION
     embedding_profile: str | None = None
+    preprocessing_mode: str | None = None
+    tfidf_vectorizer_fingerprint: str | None = None
     bm25_k1: float | None = None
     bm25_b: float | None = None
     embedding_model_name: str | None = None
+    embedding_pooling: str | None = None
+    enable_prf: bool = False
+    hybrid_mode: str | None = None
+    hybrid_fusion: str | None = None
+    hybrid_candidate_factor: int | None = None
+    hybrid_rrf_k: int | None = None
+    identity_hash: str | None = None
 
     def to_metadata(self) -> dict[str, Any]:
-        return asdict(self)
+        payload = asdict(self)
+        if payload.get("identity_hash") is None:
+            payload["identity_hash"] = compute_identity_hash(payload)
+        return payload
 
 
 def corpus_fingerprint(documents: list[Document]) -> str:
-    """Stable short hash for the active document slice."""
-    payload = "|".join(f"{doc.doc_id}:{len(doc.text)}" for doc in documents)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    """Stable hash for the active document slice (id + length + prefix)."""
+    parts: list[str] = []
+    for doc in documents:
+        prefix = doc.text[:64].replace("|", " ")
+        parts.append(f"{doc.doc_id}:{len(doc.text)}:{prefix}")
+    digest = hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()
+    return digest[:32]
+
+
+def compute_identity_hash(metadata: dict[str, Any]) -> str:
+    """Deterministic hash over all cache-key fields that affect correctness."""
+    normalized = {
+        key: metadata[key]
+        for key in sorted(metadata.keys())
+        if key != "identity_hash"
+    }
+    payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _dataset_slug(dataset_name: str) -> str:
@@ -66,16 +96,9 @@ def cache_root_for_model(model: str) -> Path:
 
 def cache_path_for_key(key: IndexCacheKey) -> Path:
     """Resolve the directory for one cache entry under config model paths."""
-    root = cache_root_for_model(key.model)
-    suffix = key.corpus_fingerprint
-    if key.model == config.MODEL_NAMES["bm25"]:
-        suffix = f"{suffix}_k1{key.bm25_k1}_b{key.bm25_b}"
-    elif key.model == config.MODEL_NAMES["embedding"]:
-        model_slug = (key.embedding_model_name or config.EMBEDDING_MODEL_NAME).replace(
-            "/", "_"
-        )
-        suffix = f"{suffix}_{model_slug}"
-    return root / _dataset_slug(key.dataset_name) / suffix
+    metadata = key.to_metadata()
+    identity = metadata["identity_hash"]
+    return cache_root_for_model(key.model) / _dataset_slug(key.dataset_name) / identity
 
 
 def metadata_path(cache_path: Path) -> Path:
@@ -104,6 +127,58 @@ def metadata_matches(cache_path: Path, key: IndexCacheKey) -> bool:
         return False
     expected = key.to_metadata()
     return stored == expected
+
+
+def validate_cache_fingerprint(
+    cache_key: IndexCacheKey,
+    runtime_cfg: Any | None = None,
+) -> None:
+    """Assert cache key fields align with runtime configuration (debug guard)."""
+    metadata = cache_key.to_metadata()
+    required = (
+        "model",
+        "dataset_name",
+        "dataset_split",
+        "corpus_fingerprint",
+        "lexical_profile",
+        "doc_count",
+        "cache_version",
+    )
+    for field in required:
+        if field not in metadata:
+            raise ValueError(f"Cache fingerprint missing required field {field!r}")
+
+    if metadata.get("cache_version") != config.INDEX_CACHE_VERSION:
+        raise ValueError(
+            f"Cache version mismatch: key={metadata.get('cache_version')} "
+            f"expected={config.INDEX_CACHE_VERSION}"
+        )
+
+    if metadata.get("identity_hash") != compute_identity_hash(metadata):
+        raise ValueError("Cache identity_hash does not match metadata payload")
+
+    if runtime_cfg is None:
+        return
+
+    if metadata.get("dataset_name") != getattr(runtime_cfg, "dataset_name", None):
+        raise ValueError("Cache dataset_name does not match runtime configuration")
+
+    if metadata.get("enable_prf") != bool(getattr(runtime_cfg, "enable_prf", False)):
+        raise ValueError("Cache enable_prf flag does not match runtime configuration")
+
+    if cache_key.model in (
+        config.MODEL_NAMES["bm25"],
+        config.MODEL_NAMES["hybrid"],
+    ):
+        if metadata.get("bm25_k1") != getattr(runtime_cfg, "bm25_k1", None):
+            raise ValueError("Cache bm25_k1 does not match runtime configuration")
+        if metadata.get("bm25_b") != getattr(runtime_cfg, "bm25_b", None):
+            raise ValueError("Cache bm25_b does not match runtime configuration")
+
+    if cache_key.model == config.MODEL_NAMES["hybrid"]:
+        for attr in ("hybrid_mode", "hybrid_fusion", "hybrid_candidate_factor", "hybrid_rrf_k"):
+            if metadata.get(attr) != getattr(runtime_cfg, attr, None):
+                raise ValueError(f"Cache {attr} does not match runtime configuration")
 
 
 def invalidate_cache(cache_path: Path) -> None:

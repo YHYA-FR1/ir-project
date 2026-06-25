@@ -45,13 +45,13 @@ def _parse_args() -> argparse.Namespace:
         "--doc-limit",
         default=None,
         metavar="N|full",
-        help="Document limit, or 'full' for entire corpus (~2.68M).",
+        help="Document limit, or 'full' for entire corpus (~382k).",
     )
     parser.add_argument(
         "--query-limit",
         default=None,
         metavar="N|full",
-        help="Query limit, or 'full' for all test queries (3452).",
+        help="Query limit, or 'full' for all test queries (49).",
     )
     parser.add_argument(
         "--top-k",
@@ -88,6 +88,11 @@ def _parse_args() -> argparse.Namespace:
         help="Re-ingest documents even when the dataset is already stored.",
     )
     parser.add_argument(
+        "--purge-legacy-dataset",
+        action="store_true",
+        help="Remove on-disk caches and evaluation artifacts for superseded datasets.",
+    )
+    parser.add_argument(
         "--smoke",
         action="store_true",
         help="Run integrity, index-cache, and document-store smoke checks.",
@@ -101,6 +106,11 @@ def _parse_args() -> argparse.Namespace:
         "--compare-all",
         action="store_true",
         help="Aggregate full-scale evaluation artifacts into a comparative report.",
+    )
+    parser.add_argument(
+        "--full-benchmark",
+        action="store_true",
+        help="Run full-corpus evaluation across all retrieval configurations.",
     )
     parser.add_argument(
         "--benchmark-doc-limit",
@@ -178,22 +188,42 @@ if __name__ == "__main__":
     benchmark_doc_limit = parse_doc_limit(args.benchmark_doc_limit)
     benchmark_query_limit = parse_query_limit(args.benchmark_query_limit)
 
-    if args.compare_all:
+    if args.full_benchmark:
+        from benchmark.full_benchmark_runner import run_full_benchmark
+
+        run_full_benchmark()
+    elif args.compare_all:
         from benchmark.compare_all import generate_comparative_report
 
         generate_comparative_report()
+    elif args.purge_legacy_dataset:
+        from dataset.migration import purge_legacy_dataset_artifacts
+
+        report = purge_legacy_dataset_artifacts()
+        print("Legacy dataset purge complete.")
+        for key, value in report.to_dict().items():
+            print(f"  {key}: {value}")
+        if report.errors:
+            raise SystemExit(1)
     elif args.smoke:
+        from dataset.smoke import run_smoke_checks as run_dataset_smoke
         from evaluation.smoke import run_smoke_checks as run_eval_smoke
         from indexing.smoke import run_smoke_checks as run_index_smoke
 
         reports = [
+            ("dataset migration", run_dataset_smoke()),
             ("evaluation integrity", run_eval_smoke()),
             ("index cache", run_index_smoke()),
         ]
         if config.DOCUMENT_STORE_ENABLED:
             from dataset.document_store.smoke import run_smoke_checks as run_store_smoke
 
-            reports.append(("document store", run_store_smoke()))
+            reports.append(
+                (
+                    "document store",
+                    run_store_smoke(dataset_name=config.DATASET_NAME),
+                )
+            )
         else:
             print("Document store smoke skipped (IR_DOCUMENT_STORE_ENABLED is off).")
 

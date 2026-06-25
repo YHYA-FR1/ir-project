@@ -17,6 +17,8 @@ from utils.schemas import Document, Tokens
 
 TFIDF_ARTIFACT_STEM = "tfidf_index"
 
+TFIDF_VECTORIZER_FINGERPRINT = "identity_analyzer|lowercase=False|norm=l2"
+
 
 def _identity_token_analyzer(tokens: list[str]) -> list[str]:
     """Pass-through analyzer for pre-tokenized TF-IDF input."""

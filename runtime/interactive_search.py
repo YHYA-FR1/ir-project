@@ -26,6 +26,10 @@ from runtime.prf_mode import (
     resolve_prf_runtime_state,
     should_run_prf_orchestration,
 )
+from runtime.document_resolution import (
+    DocumentResolutionLayer,
+    create_document_resolution_layer,
+)
 from runtime.runtime_mode import RuntimeConfig
 from search_engine.search_service import SearchEngine
 from utils.schemas import Document, Query, SearchResult
@@ -54,6 +58,7 @@ class IndexedSession:
     preprocessing: PreprocessingManager
     documents: list[Document]
     doc_map: dict[str, Document]
+    document_resolver: DocumentResolutionLayer
     preprocessing_profile: str
     ranker: RankingService
 
@@ -94,6 +99,10 @@ def build_indexed_session(
 ) -> IndexedSession:
     """Build retriever + ``SearchEngine`` using the runtime factory."""
     preprocessing = create_preprocessing_manager(preprocessing_mode)
+    document_resolver = create_document_resolution_layer(
+        dataset_name=runtime_cfg.dataset_name,
+        documents=documents,
+    )
     retriever = build_retriever(
         runtime_cfg.model,
         documents,
@@ -107,6 +116,8 @@ def build_indexed_session(
         hybrid_rrf_k=runtime_cfg.hybrid_rrf_k,
         bm25_k1=runtime_cfg.bm25_k1,
         bm25_b=runtime_cfg.bm25_b,
+        runtime_cfg=runtime_cfg,
+        preprocessing_mode=preprocessing_mode,
     )
     engine = SearchEngine(retrievers={runtime_cfg.model: retriever})
     profile = preprocessing.profile_label_for_model(runtime_cfg.model)
@@ -116,7 +127,8 @@ def build_indexed_session(
         retriever=retriever,
         preprocessing=preprocessing,
         documents=documents,
-        doc_map={doc.doc_id: doc for doc in documents},
+        doc_map=document_resolver.in_memory_map(),
+        document_resolver=document_resolver,
         preprocessing_profile=profile,
         ranker=RankingService(ranker=ScoreRanker()),
     )
@@ -258,6 +270,8 @@ def run_interactive_search(
         else:
             search_query = original_query
 
+    from runtime.result_enrichment import enrich_search_results
+
     skip_note = format_prf_skip_note(prf_state)
     meta = {
         "query": original_query,
@@ -269,6 +283,7 @@ def run_interactive_search(
         "prf_skip_note": skip_note,
         "model": model,
         "dataset": session.runtime_cfg.dataset_name,
+        "enriched_results": enrich_search_results(ranked, session.document_resolver),
         "runtime_settings": {
             "bm25_k1": session.runtime_cfg.bm25_k1,
             "bm25_b": session.runtime_cfg.bm25_b,

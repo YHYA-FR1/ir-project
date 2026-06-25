@@ -44,7 +44,7 @@
 - **الحالة:** مكتمل — **يتعارض مع `PROJECT_STATUS_REPORT.md`**.
 - **ما يعمل:** `load_documents`, `load_queries`, `load_qrels`, `iter_documents`, `iter_queries`, `peek_first_samples`, تخزين مؤقت عبر `_get_dataset()`.
 - **الأدلة:** تنفيذ كامل بدون `NotImplementedError`؛ يستدعي `ir_datasets.load` فقط من هنا.
-- **main.py:** ✅ | **runtime integrated/evaluation:** ✅ | **stub:** ✅ (عبر `SearchPipeline` و`peek_first_samples` — نجح التشغيل الفعلي مع بيانات BEIR/NQ).
+- **main.py:** ✅ | **runtime integrated/evaluation:** ✅ | **stub:** ✅ (عبر `SearchPipeline` و`peek_first_samples` — نجح التشغيل الفعلي مع بيانات Touché 2020 v2).
 
 ### 3. المعالجة المسبقة (`preprocessing/`)
 - **الحالة:** مكتمل — تنسيق صريح ومتناظر.
@@ -134,7 +134,7 @@
 
 ### 18. فحص التكامل (`utils/integration_check.py`)
 - **الحالة:** مكتمل كأداة تحقق مستقلة.
-- **ما يعمل:** تحميل BEIR/NQ، بناء المسترجعات، فحص الراوتر، الترتيب، التقييم، E2E.
+- **ما يعمل:** تحميل Touché 2020 v2، بناء المسترجعات، فحص الراوتر، الترتيب، التقييم، E2E.
 - **الأدلة:** `run_integration_check()`, `main()` — `python utils/integration_check.py`.
 
 ### 19. عقود المسترجع والفهرسة (`retrieval/base.py`, `indexing/base_index.py`)
@@ -255,7 +255,7 @@ main.py → EngineRuntime._run_stub()
       → ScoreRanker
       → EvaluationService (qrels={} عمداً → مقاييس 0.0)
 ```
-- **بيانات:** يحاول `peek_first_samples()` من BEIR/NQ؛ يستمر بعينات افتراضية عند الفشل.
+- **بيانات:** يحاول `peek_first_samples()` من Touché 2020 v2؛ يستمر بعينات افتراضية عند الفشل.
 - **خوارزميات:** stubs في الاسترجاع فقط.
 - **تحقق:** نجح التشغيل الفعلي 24/06/2026.
 

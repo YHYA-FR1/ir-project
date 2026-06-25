@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass, field
 
+import config
 from evaluation.evaluation_service import EvaluationService
 from evaluation.integrity import (
     EvaluationIntegrityError,
@@ -76,7 +77,7 @@ def run_smoke_checks() -> SmokeReport:
         validate_official_query_ids(
             {q.query_id for q in queries},
             official_ids,
-            dataset_name="beir/nq",
+            dataset_name=config.DATASET_NAME,
         )
         report.add(
             SmokeCheckResult(
@@ -94,7 +95,7 @@ def run_smoke_checks() -> SmokeReport:
         validate_official_query_ids(
             {"web_query"},
             official_ids,
-            dataset_name="beir/nq",
+            dataset_name=config.DATASET_NAME,
         )
         report.add(
             SmokeCheckResult(
@@ -114,7 +115,7 @@ def run_smoke_checks() -> SmokeReport:
 
     try:
         bundle = prepare_official_evaluation(
-            dataset_name="beir/nq",
+            dataset_name=config.DATASET_NAME,
             queries=queries,
             qrels=qrels,
             run_results=run_results,

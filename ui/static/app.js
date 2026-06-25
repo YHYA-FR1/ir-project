@@ -9,7 +9,7 @@ const state = {
   selectedModel: 'tfidf',
   searchMode: 'basic',
   indexed: false,
-  dataset: 'beir/nq',
+  dataset: 'beir/webis-touche2020/v2',
   currentDoc: null,
 };
 

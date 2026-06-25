@@ -9,10 +9,10 @@ Execution modes
 ---------------
 stub        Contract validation + single-sample stub demo.
             Uses StubRetriever and PlaceholderTextPreprocessor.
-            No real BEIR/NQ data is required.
-integrated  Real retrievers on a limited BEIR/NQ slice (1 000 docs / 20 queries).
+            No real dataset download is required.
+integrated  Real retrievers on a limited Touché 2020 v2 slice (1 000 docs / 20 queries).
             Fast, suitable for development iteration.
-evaluation  Real retrievers on a larger BEIR/NQ slice (5 000 docs / 100 queries).
+evaluation  Real retrievers on a larger Touché 2020 v2 slice (full corpus / all queries).
             Produces stable IR metrics.
 
 PRF (pseudo-relevance feedback) is opt-in via ``RuntimeConfig.enable_prf`` (default
@@ -74,6 +74,8 @@ def _build_retriever(
     bm25_b: float | None = None,
     log: Any | None = None,
     cache_telemetry: dict[str, str] | None = None,
+    runtime_cfg: RuntimeConfig | None = None,
+    preprocessing_mode: str = "integrated",
 ) -> Any:
     """Instantiate and fit the requested retriever on the provided corpus.
 
@@ -89,6 +91,25 @@ def _build_retriever(
     resolved_k1 = bm25_k1 if bm25_k1 is not None else config.BM25_PARAMS["k1"]
     resolved_b = bm25_b if bm25_b is not None else config.BM25_PARAMS["b"]
     cache_dataset = dataset_name if use_index_cache else None
+    resolved_hybrid_mode = hybrid_mode or config.HYBRID_PARAMS["mode"]
+    resolved_hybrid_fusion = hybrid_fusion or config.HYBRID_PARAMS["fusion_strategy"]
+    resolved_candidate_factor = (
+        hybrid_candidate_factor or config.HYBRID_PARAMS["candidate_factor"]
+    )
+    resolved_rrf_k = hybrid_rrf_k or config.HYBRID_PARAMS["rrf_k"]
+    enable_prf = bool(runtime_cfg.enable_prf) if runtime_cfg is not None else False
+
+    cache_kwargs = {
+        "preprocessing_mode": preprocessing_mode,
+        "runtime_cfg": runtime_cfg,
+        "enable_prf": enable_prf,
+        "hybrid_mode": resolved_hybrid_mode if model_name == config.MODEL_NAMES["hybrid"] else None,
+        "hybrid_fusion": resolved_hybrid_fusion if model_name == config.MODEL_NAMES["hybrid"] else None,
+        "hybrid_candidate_factor": (
+            resolved_candidate_factor if model_name == config.MODEL_NAMES["hybrid"] else None
+        ),
+        "hybrid_rrf_k": resolved_rrf_k if model_name == config.MODEL_NAMES["hybrid"] else None,
+    }
 
     def _finalize_cache_telemetry(component_modes: dict[str, str]) -> None:
         if cache_telemetry is None or not component_modes:
@@ -111,6 +132,7 @@ def _build_retriever(
             invalidate_cache_flag=invalidate_index_cache,
             log=log,
             telemetry=component_telemetry,
+            **cache_kwargs,
         )
         _finalize_cache_telemetry({"tfidf": component_telemetry.get("cache_mode", "cold")})
         return retriever
@@ -127,6 +149,7 @@ def _build_retriever(
             b=resolved_b,
             log=log,
             telemetry=component_telemetry,
+            **cache_kwargs,
         )
         _finalize_cache_telemetry({"bm25": component_telemetry.get("cache_mode", "cold")})
         return retriever
@@ -141,6 +164,7 @@ def _build_retriever(
             invalidate_cache_flag=invalidate_index_cache,
             log=log,
             telemetry=component_telemetry,
+            **cache_kwargs,
         )
         _finalize_cache_telemetry(
             {"embedding": component_telemetry.get("cache_mode", "cold")}
@@ -163,6 +187,7 @@ def _build_retriever(
             b=resolved_b,
             log=log,
             telemetry=bm25_telemetry,
+            **cache_kwargs,
         )
         emb = build_embedding_retriever(
             documents,
@@ -172,6 +197,7 @@ def _build_retriever(
             invalidate_cache_flag=invalidate_index_cache,
             log=log,
             telemetry=emb_telemetry,
+            **cache_kwargs,
         )
         _finalize_cache_telemetry(
             {
@@ -305,7 +331,7 @@ class EngineRuntime:
         }
 
     def _run_real_pipeline(self) -> dict[str, Any]:
-        """Integrated / evaluation mode: real BEIR/NQ data through real retrievers."""
+        """Integrated / evaluation mode: real Touché 2020 v2 data through real retrievers."""
         dataset_name = self._cfg.dataset_name
         doc_limit = self._cfg.effective_doc_limit()
         query_limit = self._cfg.effective_query_limit()
@@ -343,6 +369,13 @@ class EngineRuntime:
         if not self._cfg.build_only and not queries:
             raise RuntimeError("No queries loaded — cannot run pipeline.")
 
+        from runtime.document_resolution import create_document_resolution_layer
+
+        document_resolver = create_document_resolution_layer(
+            dataset_name=dataset_name,
+            documents=documents,
+        )
+
         # ── 2. Preprocessing ───────────────────────────────────────────
         preprocessing = create_preprocessing_manager(self._mode)
         self._log(
@@ -373,6 +406,8 @@ class EngineRuntime:
             bm25_b=self._cfg.bm25_b,
             log=self._log if self._cfg.use_index_cache else None,
             cache_telemetry=cache_telemetry,
+            runtime_cfg=self._cfg,
+            preprocessing_mode=self._mode,
         )
         self._validate_no_stub_leakage(retriever)
         indexing_seconds = time.monotonic() - t0
@@ -427,7 +462,7 @@ class EngineRuntime:
         self._log(f"3. Running pipeline on {len(queries)} queries …")
         run_results: RunResults = {}
         failed: list[str] = []
-        doc_map = {doc.doc_id: doc for doc in documents}
+        doc_map = document_resolver.in_memory_map()
 
         prf_context = None
         if prf_state.pipeline_active:
@@ -525,6 +560,11 @@ class EngineRuntime:
             "enable_prf": self._cfg.enable_prf,
             "prf": prf_state.to_metadata(),
             "evaluation_provenance": provenance.to_metadata(),
+            "document_resolver": {
+                "dataset_name": dataset_name,
+                "in_memory_docs": len(documents),
+                "postgresql_enabled": config.DOCUMENT_STORE_ENABLED,
+            },
         }
 
         telemetry = self._build_runtime_telemetry(
@@ -550,8 +590,13 @@ class EngineRuntime:
             from datetime import datetime, timezone
 
             from evaluation.report import RuntimeEvaluationArtifact
+            from runtime.result_enrichment import build_run_result_document_index
 
             export_stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            document_enrichment = build_run_result_document_index(
+                run_results,
+                document_resolver,
+            )
             artifact = RuntimeEvaluationArtifact.from_runtime_run(
                 mode=self._mode,
                 dataset_name=dataset_name,
@@ -568,6 +613,7 @@ class EngineRuntime:
                 telemetry=telemetry,
                 enable_prf=self._cfg.enable_prf,
                 evaluation_provenance=provenance.to_metadata(),
+                document_enrichment=document_enrichment,
             )
             output_dir = Path(self._cfg.output_dir or config.METRICS_DIR)
             artifact_paths = artifact.save(output_dir)
@@ -625,7 +671,7 @@ class EngineRuntime:
         if isinstance(retriever, StubRetriever):
             raise RuntimeError(
                 f"StubRetriever cannot be used in {self._mode!r} mode. "
-                "Real retrievers built from BEIR/NQ data are required. "
+                "Real retrievers built from the canonical dataset are required. "
                 "Use RuntimeMode='stub' for contract tests only."
             )
 

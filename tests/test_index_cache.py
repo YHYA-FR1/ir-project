@@ -30,6 +30,7 @@ from indexing.retriever_cache import (
     build_bm25_retriever,
     build_embedding_retriever,
     build_tfidf_retriever,
+    make_cache_key,
 )
 from indexing.tfidf_index import TFIDF_ARTIFACT_STEM, TfidfIndex
 from preprocessing.preprocessing_manager import create_preprocessing_manager
@@ -41,7 +42,7 @@ def test_corpus_fingerprint_is_stable(mock_documents) -> None:
     first = corpus_fingerprint(mock_documents)
     second = corpus_fingerprint(mock_documents)
     assert first == second
-    assert len(first) == 16
+    assert len(first) == 32
 
 
 def test_tfidf_index_save_load_roundtrip(
@@ -106,7 +107,7 @@ def test_build_tfidf_retriever_uses_cache_on_second_build(
     first = build_tfidf_retriever(
         mock_documents,
         preprocessing,
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         use_cache=True,
         invalidate_cache_flag=False,
     )
@@ -115,7 +116,7 @@ def test_build_tfidf_retriever_uses_cache_on_second_build(
     second = build_tfidf_retriever(
         mock_documents,
         preprocessing,
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         use_cache=True,
         invalidate_cache_flag=False,
     )
@@ -124,12 +125,11 @@ def test_build_tfidf_retriever_uses_cache_on_second_build(
     assert [r.doc_id for r in first_results] == [r.doc_id for r in second_results]
     assert [r.score for r in first_results] == [r.score for r in second_results]
 
-    key = IndexCacheKey(
+    key = make_cache_key(
         model=config.MODEL_NAMES["tfidf"],
-        dataset_name="beir/nq",
-        corpus_fingerprint=corpus_fingerprint(mock_documents),
-        lexical_profile=preprocessing.lexical.profile_name,
-        doc_count=len(mock_documents),
+        dataset_name=config.DATASET_NAME,
+        documents=mock_documents,
+        preprocessing=preprocessing,
     )
     cache_path = cache_path_for_key(key)
     assert cache_is_valid(cache_path, key)
@@ -149,7 +149,7 @@ def test_build_bm25_retriever_rebuilds_when_cache_missing(
     retriever = build_bm25_retriever(
         mock_documents,
         preprocessing,
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         use_cache=True,
         invalidate_cache_flag=False,
         k1=1.5,
@@ -170,18 +170,17 @@ def test_invalidate_cache_forces_rebuild(
     build_bm25_retriever(
         mock_documents,
         preprocessing,
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         use_cache=True,
         invalidate_cache_flag=False,
         k1=1.5,
         b=0.75,
     )
-    key = IndexCacheKey(
+    key = make_cache_key(
         model=config.MODEL_NAMES["bm25"],
-        dataset_name="beir/nq",
-        corpus_fingerprint=corpus_fingerprint(mock_documents),
-        lexical_profile=preprocessing.lexical.profile_name,
-        doc_count=len(mock_documents),
+        dataset_name=config.DATASET_NAME,
+        documents=mock_documents,
+        preprocessing=preprocessing,
         bm25_k1=1.5,
         bm25_b=0.75,
     )
@@ -197,7 +196,7 @@ def test_invalidate_cache_forces_rebuild(
     build_bm25_retriever(
         mock_documents,
         preprocessing,
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         use_cache=True,
         invalidate_cache_flag=False,
         k1=1.5,
@@ -212,7 +211,8 @@ def test_invalidate_cache_forces_rebuild(
 def test_metadata_mismatch_rejects_stale_cache(tmp_path: Path) -> None:
     key = IndexCacheKey(
         model=config.MODEL_NAMES["bm25"],
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
+        dataset_split="test",
         corpus_fingerprint="abc",
         lexical_profile="lexical_full",
         doc_count=3,
@@ -223,7 +223,8 @@ def test_metadata_mismatch_rejects_stale_cache(tmp_path: Path) -> None:
     write_metadata(cache_path, key)
     stale = IndexCacheKey(
         model=config.MODEL_NAMES["bm25"],
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
+        dataset_split="test",
         corpus_fingerprint="xyz",
         lexical_profile="lexical_full",
         doc_count=3,
@@ -281,7 +282,8 @@ def test_legacy_uncompressed_tfidf_load_fallback(
 def test_resolve_cache_start_mode() -> None:
     key = IndexCacheKey(
         model=config.MODEL_NAMES["tfidf"],
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
+        dataset_split="test",
         corpus_fingerprint="abc",
         lexical_profile="lexical_full",
         doc_count=3,
@@ -303,7 +305,7 @@ def test_warm_start_skips_tfidf_fit(
     build_tfidf_retriever(
         mock_documents,
         preprocessing,
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         use_cache=True,
         invalidate_cache_flag=False,
     )
@@ -312,7 +314,7 @@ def test_warm_start_skips_tfidf_fit(
         build_tfidf_retriever(
             mock_documents,
             preprocessing,
-            dataset_name="beir/nq",
+            dataset_name=config.DATASET_NAME,
             use_cache=True,
             invalidate_cache_flag=False,
         )
@@ -330,30 +332,25 @@ def test_stale_cache_version_forces_rebuild(
     build_tfidf_retriever(
         mock_documents,
         preprocessing,
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         use_cache=True,
         invalidate_cache_flag=False,
     )
 
-    key = IndexCacheKey(
+    current_key = make_cache_key(
         model=config.MODEL_NAMES["tfidf"],
-        dataset_name="beir/nq",
-        corpus_fingerprint=corpus_fingerprint(mock_documents),
-        lexical_profile=preprocessing.lexical.profile_name,
-        doc_count=len(mock_documents),
-        cache_version=1,
+        dataset_name=config.DATASET_NAME,
+        documents=mock_documents,
+        preprocessing=preprocessing,
     )
-    cache_path = cache_path_for_key(key)
-    assert not cache_is_valid(cache_path, key)
-
-    current_key = IndexCacheKey(
-        model=config.MODEL_NAMES["tfidf"],
-        dataset_name="beir/nq",
-        corpus_fingerprint=corpus_fingerprint(mock_documents),
-        lexical_profile=preprocessing.lexical.profile_name,
-        doc_count=len(mock_documents),
-        cache_version=config.INDEX_CACHE_VERSION,
+    cache_path = cache_path_for_key(current_key)
+    stale_key = IndexCacheKey(
+        **{
+            **current_key.to_metadata(),
+            "cache_version": current_key.cache_version - 1,
+        }
     )
+    assert not cache_is_valid(cache_path, stale_key)
     assert cache_is_valid(cache_path, current_key)
 
 
@@ -373,7 +370,7 @@ def test_embedding_warm_start_reuses_vectors(
         first = build_embedding_retriever(
             mock_documents,
             preprocessing,
-            dataset_name="beir/nq",
+            dataset_name=config.DATASET_NAME,
             use_cache=True,
             invalidate_cache_flag=False,
         )
@@ -382,7 +379,7 @@ def test_embedding_warm_start_reuses_vectors(
         second = build_embedding_retriever(
             mock_documents,
             preprocessing,
-            dataset_name="beir/nq",
+            dataset_name=config.DATASET_NAME,
             use_cache=True,
             invalidate_cache_flag=False,
         )

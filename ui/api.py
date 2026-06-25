@@ -57,7 +57,7 @@ class RefinementOptionsPayload(BaseModel):
 
 
 class IndexPayload(BaseModel):
-    dataset: str = "beir/nq"
+    dataset: str = config.DATASET_NAME
     model: str = "tfidf"
     doc_limit: int = Field(default=1000, ge=100, le=10000)
     bm25_k1: float = Field(default=1.5, ge=0.5, le=3.0)

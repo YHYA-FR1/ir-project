@@ -1,4 +1,4 @@
-"""Full-system integration and algorithm validation on BEIR/NQ.
+"""Full-system integration and algorithm validation on the canonical IR dataset.
 
 Read-only checks — does not modify core algorithms. Produces a structured
 PASS/FAIL report for dataset, retrievers, router, ranking, evaluation, and E2E.
@@ -27,7 +27,7 @@ from search_engine.search_service import (
 )
 from utils.schemas import Document, Qrels, Query, SearchResult
 
-# Conservative limits for repeatable integration runs on BEIR/NQ.
+# Conservative limits for repeatable integration runs on the canonical dataset.
 DOC_LIMIT = 1000
 QUERY_LIMIT = 20
 TOP_K = 10
@@ -127,7 +127,7 @@ def _validate_dataset(report: IntegrationReport) -> tuple[list[Document], list[Q
             CheckResult(
                 "Dataset validation",
                 False,
-                "Failed to load BEIR/NQ dataset components.",
+                f"Failed to load {config.DATASET_NAME} dataset components.",
                 [str(exc)],
             )
         )
@@ -269,7 +269,7 @@ def _validate_retriever(
     return CheckResult(
         name,
         not issues,
-        f"Isolated search on BEIR/NQ slice: {len(r1)} results for sample query.",
+        f"Isolated search on dataset slice: {len(r1)} results for sample query.",
         issues,
     )
 

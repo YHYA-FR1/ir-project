@@ -244,6 +244,41 @@ def peek_first_samples(dataset_name: Optional[str] = None) -> DatasetSamples:
     return DatasetSamples(document=document, query=query, qrel=qrel)
 
 
+def load_document_by_id(
+    doc_id: str,
+    dataset_name: Optional[str] = None,
+) -> Optional[Document]:
+    """Load a single document by id via ir_datasets streaming.
+
+    Uses a process-local cache keyed by dataset + doc_id. Intended as the
+    third-tier fallback behind in-memory and PostgreSQL resolution.
+    """
+    name = _resolve_dataset_name(dataset_name)
+    normalized = str(doc_id)
+    cache_key = f"{name}:{normalized}"
+    if cache_key in _document_by_id_cache:
+        return _document_by_id_cache[cache_key]
+
+    try:
+        for raw_doc in _iter_raw_documents(name):
+            if str(raw_doc.doc_id) == normalized:
+                document = _map_document_record(raw_doc)
+                _document_by_id_cache[cache_key] = document
+                return document
+    except DatasetLoadError:
+        return None
+    return None
+
+
+_document_by_id_cache: dict[str, Document] = {}
+
+
+def clear_document_by_id_cache() -> None:
+    """Clear the process-local single-document cache (for tests)."""
+    _document_by_id_cache.clear()
+
+
 def clear_dataset_cache() -> None:
     """Clear the in-memory dataset cache (useful for tests)."""
     _dataset_cache.clear()
+    _document_by_id_cache.clear()
