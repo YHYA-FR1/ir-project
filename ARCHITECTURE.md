@@ -20,8 +20,8 @@ The project is a **Service-Oriented Architecture (SOA)** information retrieval s
 | Runtime orchestration | Implemented (3 modes) | `runtime/` |
 | Benchmark / ablation | Implemented | `benchmark/` |
 | Error analysis | Implemented | `analysis/` |
-| UI | Implemented (standalone) | `ui/` |
-| RAG | Stub only | `extra_features/rag/` |
+| UI | Implemented (standalone + RAG chat) | `ui/` |
+| RAG | Implemented (optional layer) | `rag/`, `runtime/rag_runtime.py` |
 
 ---
 
@@ -35,7 +35,8 @@ The project is a **Service-Oriented Architecture (SOA)** information retrieval s
 | `python main.py --benchmark` | `benchmark.runner` | Baseline vs enhanced, all models |
 | `python main.py --ablation` | `benchmark.ablation_runner` | 5-stage refinement ladder |
 | `python main.py --error-analysis` | `analysis.runner` | Per-query diagnostics |
-| `python -m ui` | `ui.services.IRWebService` | Interactive web dashboard |
+| `python -m ui` | `ui.services.IRWebService` | Interactive web dashboard + RAG chat (`/rag`) |
+| `python main.py --rag-eval` | `benchmark.rag_evaluation` | Baseline vs RAG retrieval metrics |
 | `streamlit run ui/app.py` | Legacy Streamlit UI | Alternate UI |
 
 `main.py` contains **no retrieval logic** — it parses CLI args and delegates.
@@ -341,6 +342,7 @@ flowchart LR
 | BM25 params | `config.BM25_PARAMS` |
 | Hybrid params | `config.HYBRID_PARAMS` |
 | Query refinement | `config.QUERY_REFINEMENT` |
+| RAG | `config.RAG`, `RuntimeConfig.enable_rag` |
 | TF-IDF index cache | `config.TFIDF_MODEL_DIR` |
 | BM25 index cache | `config.BM25_MODEL_DIR` |
 | Embedding cache | `config.EMBEDDINGS_MODEL_DIR` |
@@ -351,23 +353,59 @@ Runtime flags: `RuntimeConfig.use_index_cache`, `invalidate_index_cache`.
 
 ---
 
-## 7. What is intentionally NOT built
+## 7. RAG service (optional enhancement)
 
-| Component | Evidence |
-|-----------|----------|
-| RAG | `extra_features/rag/rag_service.py` — all methods `NotImplementedError` |
-| Separate embedding index layer | Vectors live in `EmbeddingRetriever` + cache files |
-| `FusionRanker` as fusion owner | Deprecated; real logic in `hybrid_retriever.py` |
-| UI in `main.py` | UI is a separate process (`python -m ui`) |
+RAG does **not** replace `SearchEngine`. It retrieves through the existing router, then generates an answer via an LLM provider.
+
+```mermaid
+flowchart TB
+  U[User question] --> RS[RAGService]
+  RS --> SE[SearchEngine]
+  SE --> R[Retriever TF-IDF / BM25 / Embedding / Hybrid]
+  R --> TOP[Top-K documents]
+  TOP --> CB[ContextBuilder]
+  CB --> PB[PromptBuilder]
+  PB --> LLM[LLMProvider Ollama or Mock]
+  LLM --> ANS[Answer + citations]
+```
+
+| Module | Role |
+|--------|------|
+| `rag/rag_service.py` | Orchestrates retrieve → context → generate |
+| `rag/llm_provider.py` | `OllamaProvider`, `MockLLMProvider` |
+| `rag/context_builder.py` | Bounded context + snippets |
+| `rag/prompt_builder.py` | Grounded prompt template |
+| `rag/models.py` | `RAGResponse`, `ChatSession`, `RAGConfig` |
+| `runtime/rag_runtime.py` | UI/runtime bridge; optional `execute_query_search` for enhanced retrieval |
+| `ui/static/chat.html` | Dedicated RAG chat interface |
+| `benchmark/rag_evaluation.py` | Baseline vs RAG metrics + coverage |
+
+**Modes (independent):**
+
+1. **Standard Search** (`/`) — basic retrieval
+2. **Enhanced Search** (`/`) — query refinement pipeline
+3. **RAG Chat** (`/rag`) — retrieve + generate answer with citations
 
 ---
 
-## 8. Contract validation
+## 8. What is intentionally NOT built
+
+| Component | Evidence |
+|-----------|----------|
+| RAG as a retriever model | RAG composes `SearchEngine` + LLM; not in `MODEL_NAMES` |
+| Separate embedding index layer | Vectors live in `EmbeddingRetriever` + cache files |
+| `FusionRanker` as fusion owner | Deprecated; real logic in `hybrid_retriever.py` |
+| UI in `main.py` | UI is a separate process (`python -m ui`) |
+| Complex agent / tool loops | RAG uses lightweight `ChatSession` memory only |
+
+---
+
+## 9. Contract validation
 
 `utils/contract_validation.py` — run automatically in stub mode. Covers retriever signature, SearchEngine wiring, ranking immutability, evaluation math, query refinement, fusion architecture, index cache roundtrip, UI/runtime wiring smoke checks.
 
 ---
 
-## 9. Document maintenance
+## 10. Document maintenance
 
 When code changes, update this file and [`PROJECT_BUILD_STATUS.md`](PROJECT_BUILD_STATUS.md) together. [`PROJECT_STATUS_REPORT.md`](PROJECT_STATUS_REPORT.md) is the Arabic team-facing report — its status tables must stay aligned with this document.

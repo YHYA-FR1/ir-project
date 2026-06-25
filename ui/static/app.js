@@ -151,8 +151,8 @@ function syncPrfAvailability(modelId) {
   if ($('#optPrf')) $('#optPrf').disabled = !enabled;
   if (hint) {
     hint.textContent = enabled
-      ? 'PRF runs a two-pass retrieve-expand-search flow (TF-IDF / BM25).'
-      : 'PRF is available for TF-IDF and BM25 models only.';
+      ? 'PRF runs after initial retrieval on TF-IDF, BM25, and Hybrid models.'
+      : 'PRF is available for TF-IDF, BM25, and Hybrid models only.';
   }
   if (!enabled) $('#optPrf').checked = false;
 }
@@ -310,7 +310,7 @@ function bindEvents() {
     });
   });
 
-  ['optSpell', 'optSynonym', 'optReformulation', 'optPrf'].forEach((id) => {
+  ['optSpell', 'optSynonym', 'optReformulation', 'optWordNet', 'optEmbedding', 'optPrf'].forEach((id) => {
     $(`#${id}`)?.addEventListener('change', () => {
       if (state.searchMode === 'enhanced' && $('#searchInput').value.trim()) {
         debouncedPreview();
@@ -361,8 +361,36 @@ function getRefinementOptions() {
     spell_correction: $('#optSpell').checked,
     synonym_expansion: $('#optSynonym').checked,
     query_reformulation: $('#optReformulation').checked,
+    enable_wordnet: $('#optWordNet').checked,
+    enable_embedding: $('#optEmbedding').checked,
     enable_prf: $('#optPrf').checked && usesPrfModel(state.selectedModel),
   };
+}
+
+function renderRefinementTrace(trace) {
+  const container = $('#refinementTrace');
+  const list = $('#refinementTraceList');
+  if (!trace || !container || !list) return;
+
+  const stages = [
+    ['After rule-based', trace.after_rule_based],
+    ['After WordNet', trace.after_wordnet],
+    ['After embedding', trace.after_embedding],
+    ['After PRF', trace.after_prf],
+  ];
+
+  list.innerHTML = stages
+    .map(([label, text]) => `<li><strong>${label}:</strong> ${escapeHtml(text || '—')}</li>`)
+    .join('');
+  show(container);
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 // ── API Actions ──
@@ -615,7 +643,9 @@ async function previewRefinement() {
       }),
     });
     $('#originalQuery').textContent = data.original;
-    $('#refinedQuery').textContent = data.refined;
+    $('#refinedQuery').textContent = data.refined || data.trace?.final || data.original;
+    if (data.trace) renderRefinementTrace(data.trace);
+    else hide($('#refinementTrace'));
     show($('#refinementPreview'));
   } catch { /* silent */ }
 }
@@ -651,6 +681,8 @@ async function performSearch() {
     if (data.refinement && state.searchMode === 'enhanced') {
       $('#originalQuery').textContent = data.refinement.original;
       $('#refinedQuery').textContent = data.refinement.refined;
+      if (data.refinement.trace) renderRefinementTrace(data.refinement.trace);
+      else hide($('#refinementTrace'));
       show($('#refinementPreview'));
     }
 

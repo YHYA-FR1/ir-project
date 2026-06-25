@@ -867,6 +867,30 @@ input[type="range"]::-webkit-slider-thumb:hover {
   color: var(--text);
 }
 
+.refinement-trace {
+  flex: 1 1 100%;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.trace-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.trace-list li {
+  margin-bottom: 6px;
+}
+
+.trace-list strong {
+  color: var(--text);
+}
+
 .refinement-arrow {
   color: var(--primary);
   flex-shrink: 0;

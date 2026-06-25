@@ -16,16 +16,16 @@ from preprocessing.preprocessing_manager import (
 )
 from query_refinement.query_refiner import QueryRefinerService, create_query_refiner
 from query_refinement.refinement_config import RefinementConfig
+from query_refinement.refinement_logging import build_refinement_trace
 from ranking.ranking_service import RankingService
 from ranking.score_ranker import ScoreRanker
 from runtime.engine_runtime import build_retriever, execute_query_search
 from runtime.prf_mode import (
     apply_prf_support_to_config,
-    build_prf_context_for_model,
     format_prf_skip_note,
     resolve_prf_runtime_state,
-    should_run_prf_orchestration,
 )
+from runtime.refinement_context import build_refinement_runtime_context
 from runtime.runtime_mode import RuntimeConfig
 from search_engine.search_service import SearchEngine
 from utils.schemas import Document, Query, SearchResult
@@ -41,6 +41,8 @@ class RefinementOptions:
     spell_correction: bool = True
     synonym_expansion: bool = False
     query_reformulation: bool = True
+    enable_wordnet: bool = False
+    enable_embedding: bool = False
     enable_prf: bool = False
 
 
@@ -86,30 +88,49 @@ def runtime_config_from_index_settings(
     )
 
 
+def _build_all_retrievers(
+    runtime_cfg: RuntimeConfig,
+    documents: list[Document],
+    preprocessing: PreprocessingManager,
+) -> dict[str, Any]:
+    """Build and register every retrieval model on the same corpus."""
+    retrievers: dict[str, Any] = {}
+    for model_name in config.MODEL_NAMES.values():
+        retrievers[model_name] = build_retriever(
+            model_name,
+            documents,
+            preprocessing,
+            dataset_name=runtime_cfg.dataset_name,
+            use_index_cache=runtime_cfg.use_index_cache,
+            invalidate_index_cache=runtime_cfg.invalidate_index_cache,
+            hybrid_mode=runtime_cfg.hybrid_mode,
+            hybrid_fusion=runtime_cfg.hybrid_fusion,
+            hybrid_candidate_factor=runtime_cfg.hybrid_candidate_factor,
+            hybrid_rrf_k=runtime_cfg.hybrid_rrf_k,
+            bm25_k1=runtime_cfg.bm25_k1,
+            bm25_b=runtime_cfg.bm25_b,
+        )
+    return retrievers
+
+
 def build_indexed_session(
     runtime_cfg: RuntimeConfig,
     documents: list[Document],
     *,
     preprocessing_mode: str = "integrated",
 ) -> IndexedSession:
-    """Build retriever + ``SearchEngine`` using the runtime factory."""
+    """Build retrievers for all models and wire them into ``SearchEngine``."""
     preprocessing = create_preprocessing_manager(preprocessing_mode)
-    retriever = build_retriever(
-        runtime_cfg.model,
-        documents,
-        preprocessing,
-        dataset_name=runtime_cfg.dataset_name,
-        use_index_cache=runtime_cfg.use_index_cache,
-        invalidate_index_cache=runtime_cfg.invalidate_index_cache,
-        hybrid_mode=runtime_cfg.hybrid_mode,
-        hybrid_fusion=runtime_cfg.hybrid_fusion,
-        hybrid_candidate_factor=runtime_cfg.hybrid_candidate_factor,
-        hybrid_rrf_k=runtime_cfg.hybrid_rrf_k,
-        bm25_k1=runtime_cfg.bm25_k1,
-        bm25_b=runtime_cfg.bm25_b,
-    )
-    engine = SearchEngine(retrievers={runtime_cfg.model: retriever})
-    profile = preprocessing.profile_label_for_model(runtime_cfg.model)
+    retrievers = _build_all_retrievers(runtime_cfg, documents, preprocessing)
+    primary_model = runtime_cfg.model
+    if primary_model not in retrievers:
+        raise ValueError(
+            f"Primary model {primary_model!r} is not registered. "
+            f"Valid models: {sorted(retrievers)}"
+        )
+    retriever = retrievers[primary_model]
+    engine = SearchEngine(retrievers=retrievers)
+    profile = preprocessing.profile_label_for_model(primary_model)
     return IndexedSession(
         runtime_cfg=runtime_cfg,
         engine=engine,
@@ -139,14 +160,20 @@ def refinement_config_for_search(
             lowercase=qr.get("lowercase", True),
         )
 
+    synonym_source: Literal["static", "wordnet", "both"] = qr.get(
+        "synonym_source", "static"
+    )
+    if options.enable_wordnet:
+        synonym_source = "both" if options.synonym_expansion else "wordnet"
+
     return RefinementConfig(
         enable_spell_correction=options.spell_correction,
-        enable_synonym_expansion=options.synonym_expansion,
-        synonym_source=qr.get("synonym_source", "static"),
+        enable_synonym_expansion=options.synonym_expansion or options.enable_wordnet,
+        synonym_source=synonym_source,
         enable_rewriting=options.query_reformulation,
+        enable_wordnet_expansion=options.enable_wordnet,
+        enable_embedding_expansion=options.enable_embedding,
         enable_prf=options.enable_prf,
-        enable_wordnet_expansion=qr.get("enable_wordnet_expansion", False),
-        enable_embedding_expansion=qr.get("enable_embedding_expansion", False),
         max_expansions=qr.get("max_expansions", 2),
         max_expansions_per_token=qr.get("max_expansions_per_token", 1),
         lowercase=qr.get("lowercase", True),
@@ -157,7 +184,7 @@ def refinement_config_for_search(
         prf_min_term_frequency=qr.get("prf_min_term_frequency", 2),
         prf_min_idf=qr.get("prf_min_idf", 1.0),
         prf_max_query_growth_ratio=qr.get("prf_max_query_growth_ratio", 1.5),
-        prf_enabled_models=tuple(qr.get("prf_enabled_models", ("tfidf", "bm25"))),
+        prf_enabled_models=tuple(qr.get("prf_enabled_models", ("tfidf", "bm25", "hybrid"))),
         prf_fallback_to_original=qr.get("prf_fallback_to_original", True),
         embedding_expansion_size=qr.get("embedding_expansion_size", 3),
         embedding_neighbor_pool=qr.get("embedding_neighbor_pool", 20),
@@ -171,8 +198,12 @@ def refinement_config_for_search(
     )
 
 
-def _refinement_payload(refined: Any) -> dict[str, Any]:
-    return {
+def _refinement_payload(
+    refined: Any,
+    *,
+    trace: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    payload = {
         "original": refined.original.text,
         "refined": refined.query.text,
         "changed": refined.original.text != refined.query.text,
@@ -182,6 +213,9 @@ def _refinement_payload(refined: Any) -> dict[str, Any]:
             if step.before != step.after
         ],
     }
+    if trace is not None:
+        payload["trace"] = trace
+    return payload
 
 
 def run_interactive_search(
@@ -193,53 +227,36 @@ def run_interactive_search(
     refinement_options: RefinementOptions,
 ) -> tuple[list[SearchResult], dict[str, Any]]:
     """Execute one interactive search using the runtime query path."""
-    from pipeline.prf_orchestration import orchestrate_prf_search
+    from pipeline.refinement_execution import execute_enhanced_query
+    from runtime.prf_mode import should_run_prf_orchestration
 
     original_query = query_text.strip()
     if not original_query:
         raise ValueError("Query text is required.")
 
     refinement_cfg = refinement_config_for_search(search_mode, refinement_options)
-    refiner = create_query_refiner(refinement_cfg)
     model = session.runtime_cfg.model
-    query = Query(query_id="web_query", text=original_query)
-
-    refinement_payload: dict[str, Any] | None = None
-    search_query = original_query
-
-    prf_state = resolve_prf_runtime_state(
+    refinement_cfg, prf_state = apply_prf_support_to_config(
         refinement_cfg, model, session.preprocessing
     )
+    refiner = create_query_refiner(refinement_cfg)
+    query = Query(query_id="web_query", text=original_query)
+
+    runtime_context = None
     prf_context = None
-    if prf_state.pipeline_active:
-        prf_context = build_prf_context_for_model(
+    if search_mode == "enhanced" and (
+        refinement_cfg.embedding_expansion_enabled()
+        or refinement_cfg.prf_expansion_enabled()
+    ):
+        runtime_context, prf_context = build_refinement_runtime_context(
+            refinement_config=refinement_cfg,
             model_name=model,
             retriever=session.retriever,
             documents=session.doc_map,
             preprocessing=session.preprocessing,
         )
-    prf_active = should_run_prf_orchestration(prf_state, prf_context)
 
-    if prf_active and prf_context is not None:
-        orchestrated = orchestrate_prf_search(
-            query,
-            query_refiner=refiner,
-            retriever=session.retriever,
-            prf_context=prf_context,
-            top_k=top_k,
-            search=lambda text, k: session.engine.search(
-                text, model=model, top_k=k
-            ),
-        )
-        ranked = session.ranker.rank(orchestrated.final_results)
-        refinement_payload = _refinement_payload(orchestrated.refined)
-        refinement_payload["prf"] = {
-            **prf_state.to_metadata(),
-            "second_pass_executed": orchestrated.second_pass_executed,
-            "requires_second_search": orchestrated.requires_second_search,
-        }
-        search_query = orchestrated.refined.query.text
-    else:
+    if search_mode == "basic":
         ranked = execute_query_search(
             query,
             model=model,
@@ -248,15 +265,34 @@ def run_interactive_search(
             query_refiner=refiner,
             ranker=session.ranker,
             retriever=session.retriever,
-            prf_context=None,
             prf_state=prf_state,
         )
-        if search_mode == "enhanced":
-            refined = refiner.refine(query)
-            refinement_payload = _refinement_payload(refined)
-            search_query = refined.query.text
-        else:
-            search_query = original_query
+        refinement_payload = None
+        search_query = original_query
+    else:
+        prf_active = should_run_prf_orchestration(prf_state, prf_context)
+        outcome = execute_enhanced_query(
+            query,
+            refiner=refiner,
+            search=lambda text, k: session.engine.search(text, model=model, top_k=k),
+            top_k=top_k,
+            runtime_context=runtime_context,
+            prf_context=prf_context,
+            prf_pipeline_active=prf_active,
+        )
+        ranked = session.ranker.rank(outcome.ranked_results)
+        search_query = (
+            outcome.refined.query.text
+            if outcome.refined is not None
+            else original_query
+        )
+        refined_source = outcome.refined or outcome.pre_refined
+        refinement_payload = None
+        if refined_source is not None:
+            refinement_payload = _refinement_payload(
+                refined_source,
+                trace=outcome.refinement_trace,
+            )
 
     skip_note = format_prf_skip_note(prf_state)
     meta = {
@@ -264,6 +300,8 @@ def run_interactive_search(
         "search_query": search_query,
         "refinement": refinement_payload,
         "search_mode": search_mode,
+        "enable_wordnet": refinement_options.enable_wordnet,
+        "enable_embedding": refinement_options.enable_embedding,
         "enable_prf": refinement_options.enable_prf,
         "prf": prf_state.to_metadata(),
         "prf_skip_note": skip_note,
@@ -285,16 +323,47 @@ def preview_refinement(
     query_text: str,
     search_mode: SearchMode,
     options: RefinementOptions,
+    *,
+    session: IndexedSession | None = None,
 ) -> dict[str, Any]:
-    """Preview refinement without requiring an indexed session."""
+    """Preview refinement without executing retrieval (or with session context)."""
     if search_mode != "enhanced" or not query_text.strip():
         return {
             "original": query_text,
             "refined": query_text,
             "changed": False,
             "steps": [],
+            "trace": build_refinement_trace(query_text),
         }
 
-    refiner = create_query_refiner(refinement_config_for_search(search_mode, options))
-    result = refiner.refine(Query(query_id="preview", text=query_text))
-    return _refinement_payload(result)
+    refinement_cfg = refinement_config_for_search(search_mode, options)
+    if session is not None:
+        refinement_cfg, _ = apply_prf_support_to_config(
+            refinement_cfg, session.runtime_cfg.model, session.preprocessing
+        )
+
+    refiner = create_query_refiner(refinement_cfg)
+    query = Query(query_id="preview", text=query_text)
+
+    runtime_context = None
+    if session is not None and (
+        refinement_cfg.embedding_expansion_enabled()
+        or refinement_cfg.prf_expansion_enabled()
+    ):
+        runtime_context, _ = build_refinement_runtime_context(
+            refinement_config=refinement_cfg,
+            model_name=session.runtime_cfg.model,
+            retriever=session.retriever,
+            documents=session.doc_map,
+            preprocessing=session.preprocessing,
+        )
+        if refinement_cfg.prf_expansion_enabled():
+            from pipeline.refinement_execution import context_without_prf_feedback
+
+            runtime_context = context_without_prf_feedback(runtime_context)
+
+    result = refiner.refine(query, context=runtime_context)
+    trace = build_refinement_trace(query_text, pre_refined=result)
+    payload = _refinement_payload(result, trace=trace)
+    payload["trace"] = trace
+    return payload

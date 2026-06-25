@@ -50,6 +50,15 @@ def test_refinement_config_enhanced_passes_prf_toggle() -> None:
     assert cfg.enable_prf
 
 
+def test_refinement_config_enhanced_passes_wordnet_and_embedding() -> None:
+    cfg = refinement_config_for_search(
+        "enhanced",
+        RefinementOptions(enable_wordnet=True, enable_embedding=True),
+    )
+    assert cfg.wordnet_expansion_enabled()
+    assert cfg.embedding_expansion_enabled()
+
+
 def test_build_indexed_session_uses_bm25_params(mock_documents) -> None:
     cfg = RuntimeConfig(
         mode="integrated",

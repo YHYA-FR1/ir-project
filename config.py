@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -18,27 +17,6 @@ FULL = True
 FULL_DOC_COUNT = 2_681_468
 FULL_QUERY_LIMIT = 3452
 FULL_DOC_LIMIT: int | None = None  # None → entire corpus (FULL_DOC_COUNT)
-
-# Official evaluation splits exposed by ir_datasets (single test split per BEIR corpus).
-OFFICIAL_EVALUATION_SPLITS: dict[str, dict[str, str]] = {
-    "beir/nq": {
-        "split": "test",
-        "query_source": "ir_datasets:beir/nq:queries_iter",
-        "qrel_source": "ir_datasets:beir/nq:qrels_iter",
-        "description": (
-            "BEIR Natural Questions official test queries and qrels. "
-            "beir/nq exposes one evaluation split; training/dev splits are not loaded."
-        ),
-    },
-    "beir/scifact": {
-        "split": "test",
-        "query_source": "ir_datasets:beir/scifact:queries_iter",
-        "qrel_source": "ir_datasets:beir/scifact:qrels_iter",
-        "description": (
-            "BEIR SciFact official test queries and qrels via ir_datasets."
-        ),
-    },
-}
 
 # Scaling checkpoints (infrastructure probe + extended validation)
 SCALING_DOC_CHECKPOINTS: tuple[int, ...] = (
@@ -87,14 +65,9 @@ MODEL_NAMES = {
 
 # Model parameters (placeholders)
 EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-EMBEDDING_ENCODE_BATCH_SIZE = int(
-    os.environ.get("IR_EMBEDDING_ENCODE_BATCH_SIZE", "256")
-)
 
 # On-disk index cache (bump when serialized index formats change).
-INDEX_CACHE_VERSION = 2
-INDEX_ARTIFACT_FORMAT_VERSION = 1
-INDEX_CACHE_COMPRESSLEVEL = int(os.environ.get("IR_INDEX_CACHE_COMPRESSLEVEL", "6"))
+INDEX_CACHE_VERSION = 1
 
 BM25_PARAMS = {
     "k1": 1.5,
@@ -109,13 +82,18 @@ HYBRID_PARAMS = {
     "rrf_k": 60,
 }
 
-# Query refinement: Phase 1 (static) + optional Phase 2 (WordNet) + optional Phase 3 (PRF)
+# Advanced query refinement toggles (overridable per RuntimeConfig / UI enhanced mode)
+ENABLE_WORDNET_EXPANSION = False
+ENABLE_EMBEDDING_EXPANSION = False
+ENABLE_PRF = False
+
+# Query refinement: Phase 1 (static) + optional Phase 2 (WordNet) + optional Phase 4 (embedding) + optional Phase 3 (PRF)
 QUERY_REFINEMENT = {
     "enable_spell_correction": True,
     "enable_synonym_expansion": False,
-    "enable_wordnet_expansion": False,
-    "enable_embedding_expansion": False,
-    "enable_prf": False,
+    "enable_wordnet_expansion": ENABLE_WORDNET_EXPANSION,
+    "enable_embedding_expansion": ENABLE_EMBEDDING_EXPANSION,
+    "enable_prf": ENABLE_PRF,
     "synonym_source": "static",
     "enable_rewriting": True,
     "max_expansions": 2,
@@ -128,7 +106,7 @@ QUERY_REFINEMENT = {
     "prf_min_term_frequency": 2,
     "prf_min_idf": 1.0,
     "prf_max_query_growth_ratio": 1.5,
-    "prf_enabled_models": ("tfidf", "bm25"),
+    "prf_enabled_models": ("tfidf", "bm25", "hybrid"),
     "prf_fallback_to_original": True,
     "prf_rerun_search": False,
     "prf_reject_without_improvement": False,
@@ -139,14 +117,27 @@ QUERY_REFINEMENT = {
     "embedding_fallback_to_original": True,
 }
 
-# PostgreSQL document store (original corpus text for UI preview by doc_id)
-# Enable with IR_DOCUMENT_STORE_ENABLED=1 and a valid IR_DOCUMENT_STORE_DATABASE_URL.
-DOCUMENT_STORE_ENABLED = os.environ.get(
-    "IR_DOCUMENT_STORE_ENABLED", "false"
-).strip().lower() in ("1", "true", "yes", "on")
-DOCUMENT_STORE_DATABASE_URL = os.environ.get(
-    "IR_DOCUMENT_STORE_DATABASE_URL",
-    os.environ.get("DATABASE_URL", "postgresql://localhost:5432/ir_project"),
-)
-DOCUMENT_STORE_TABLE_NAME = os.environ.get("IR_DOCUMENT_STORE_TABLE", "ir_documents")
-DOCUMENT_STORE_BATCH_SIZE = int(os.environ.get("IR_DOCUMENT_STORE_BATCH_SIZE", "500"))
+# RAG (Retrieval-Augmented Generation) — optional layer on top of SearchEngine
+ENABLE_RAG = False
+RAG_PROVIDER = "ollama"
+RAG_MODEL = "llama3.2:1b"
+RAG_TOP_K = 5
+RAG_MAX_CONTEXT_CHUNKS = 3
+RAG_MAX_CONTEXT_LENGTH = 2000
+RAG_CHUNK_SIZE = 600
+RAG_MAX_TOKENS = 256
+
+RAG = {
+    "enabled": ENABLE_RAG,
+    "provider": RAG_PROVIDER,
+    "model": RAG_MODEL,
+    "top_k": RAG_TOP_K,
+    "max_context_chunks": RAG_MAX_CONTEXT_CHUNKS,
+    "max_context_length": RAG_MAX_CONTEXT_LENGTH,
+    "chunk_size": RAG_CHUNK_SIZE,
+    "max_tokens": RAG_MAX_TOKENS,
+    "ollama_base_url": "http://localhost:11434",
+    "include_conversation_history": True,
+    "max_history_messages": 6,
+    "default_use_mock_llm": False,
+}

@@ -39,8 +39,8 @@ DEFAULT_PRF_BETA = 0.3
 DEFAULT_PRF_MIN_TERM_FREQUENCY = 2
 DEFAULT_PRF_MAX_QUERY_GROWTH_RATIO = 1.5
 DEFAULT_PRF_MIN_IDF = 1.0
-# Lexical retrievers only; embedding/hybrid lack token-level feedback unless a lexical profile is injected.
-DEFAULT_PRF_ENABLED_MODELS: tuple[str, ...] = ("tfidf", "bm25")
+# Lexical + hybrid retrievers (hybrid uses BM25 leg for PRF IDF).
+DEFAULT_PRF_ENABLED_MODELS: tuple[str, ...] = ("tfidf", "bm25", "hybrid")
 
 
 @dataclass

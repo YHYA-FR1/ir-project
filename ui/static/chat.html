@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RAG Chat — IR System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/chat.css" />
+</head>
+<body class="chat-page">
+  <header class="navbar" id="navbar">
+    <div class="navbar-left">
+      <a href="/" class="logo" style="text-decoration:none;color:inherit">
+        <div class="logo-icon">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/>
+            <path d="M20 20l-4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="logo-text">
+          <span class="logo-title">RAG Chat</span>
+          <span class="logo-sub">Retrieval-Augmented Generation</span>
+        </div>
+      </a>
+    </div>
+    <div class="navbar-center">
+      <div class="nav-indicator">
+        <span class="indicator-label">Index</span>
+        <span class="indicator-value" id="ragIndexStatus">Not built</span>
+      </div>
+      <div class="nav-divider"></div>
+      <div class="nav-indicator">
+        <span class="indicator-label">Retriever</span>
+        <span class="indicator-value" id="ragModelLabel">TF-IDF</span>
+      </div>
+    </div>
+    <div class="navbar-right">
+      <a href="/" class="btn btn-secondary">Standard Search</a>
+      <div class="chat-nav-actions">
+        <button type="button" class="chat-action-btn chat-action-btn--new" id="newChatBtn" title="Start a new conversation">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14"/>
+          </svg>
+          <span>New Chat</span>
+        </button>
+        <button type="button" class="chat-action-btn chat-action-btn--clear" id="clearChatBtn" title="Clear current conversation">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>
+            <path d="M10 11v6M14 11v6"/>
+          </svg>
+          <span>Clear Chat</span>
+        </button>
+      </div>
+      <button class="icon-btn" id="themeToggle" aria-label="Toggle theme">
+        <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+        <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="chat-layout">
+    <aside class="chat-sidebar">
+      <h2>RAG Settings</h2>
+      <p class="field-hint">All retrievers (TF-IDF, BM25, Embedding, Hybrid) are indexed together. Rebuild the index on the main page after updating the app.</p>
+
+      <div class="field-group">
+        <label for="ragRetriever">Retriever</label>
+        <select id="ragRetriever" class="select-input">
+          <option value="tfidf">TF-IDF</option>
+          <option value="bm25">BM25</option>
+          <option value="embedding">Embedding</option>
+          <option value="hybrid">Hybrid</option>
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label for="ragTopK">Top-K documents</label>
+        <input type="number" id="ragTopK" class="text-input" value="5" min="1" max="50" />
+      </div>
+
+      <label class="checkbox-row">
+        <input type="checkbox" id="useMockLlm" />
+        <span>Use Mock LLM (offline tests only)</span>
+      </label>
+      <p class="field-hint" id="ollamaStatus">LLM: checking Ollama…</p>
+      <p class="field-hint">Default: <strong>Ollama + llama3.2:1b</strong> (fast CPU-friendly model).</p>
+
+      <label class="checkbox-row">
+        <input type="checkbox" id="streamAnswers" checked />
+        <span>Stream answer tokens</span>
+      </label>
+
+      <div class="chat-sidebar-note">
+        <strong>Modes</strong>
+        <ul>
+          <li><a href="/">Basic / Enhanced Search</a> — retrieval only</li>
+          <li><strong>RAG Chat</strong> — retrieve + generate answer</li>
+        </ul>
+      </div>
+    </aside>
+
+    <main class="chat-main">
+      <section class="chat-history" id="chatHistory">
+        <div class="chat-welcome">
+          <h1>Ask a question</h1>
+          <p>Documents are retrieved through the existing SearchEngine, then an LLM generates a grounded answer with citations.</p>
+        </div>
+      </section>
+
+      <form class="chat-composer" id="chatForm">
+        <textarea id="chatInput" rows="2" placeholder="Ask a question about your indexed corpus…" required></textarea>
+        <button type="submit" class="btn btn-primary chat-send-btn" id="sendBtn">
+          <span class="chat-send-btn-label">Send</span>
+          <span class="chat-send-btn-spinner" aria-hidden="true"></span>
+        </button>
+      </form>
+    </main>
+
+    <aside class="chat-sources-panel">
+      <h2>Sources &amp; Retrieved Docs</h2>
+      <div id="sourcesPanel">
+        <p class="muted">Citations and retrieved documents appear here after each answer.</p>
+      </div>
+    </aside>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+  <script src="/static/chat.js"></script>
+</body>
+</html>

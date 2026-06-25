@@ -55,8 +55,8 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
         </button>
         <div class="profile-dropdown" id="profileDropdown">
-          <a href="#" class="dropdown-item">Profile Settings</a>
-          <a href="#" class="dropdown-item">Evaluation Mode</a>
+          <a href="/static/chat.html" class="dropdown-item">RAG Chat</a>
+          <a href="/" class="dropdown-item">Standard Search</a>
           <a href="#" class="dropdown-item">Documentation</a>
           <div class="dropdown-divider"></div>
           <a href="#" class="dropdown-item muted">University IR Project</a>
@@ -124,6 +124,7 @@
           <button class="segment" data-mode="enhanced">Enhanced Search</button>
         </div>
         <p class="mode-desc" id="modeDesc">Uses only the selected retrieval model.</p>
+        <p class="field-hint">For retrieve-and-generate answers, open <a href="/static/chat.html">RAG Chat</a> (separate from search).</p>
       </div>
 
       <!-- Card 4: Advanced Options -->
@@ -136,8 +137,10 @@
           <label class="checkbox-row"><input type="checkbox" id="optSpell" checked /><span>Spell Correction</span></label>
           <label class="checkbox-row"><input type="checkbox" id="optSynonym" /><span>Synonym Expansion</span></label>
           <label class="checkbox-row"><input type="checkbox" id="optReformulation" checked /><span>Query Reformulation</span></label>
+          <label class="checkbox-row"><input type="checkbox" id="optWordNet" /><span>WordNet Expansion</span></label>
+          <label class="checkbox-row"><input type="checkbox" id="optEmbedding" /><span>Embedding Expansion</span></label>
           <label class="checkbox-row" id="optPrfRow"><input type="checkbox" id="optPrf" /><span>Pseudo-Relevance Feedback (PRF)</span></label>
-          <p class="field-hint" id="prfHint">PRF applies on TF-IDF and BM25 models during enhanced search.</p>
+          <p class="field-hint" id="prfHint">PRF runs after initial retrieval on TF-IDF, BM25, and Hybrid models.</p>
         </div>
       </div>
 
@@ -247,8 +250,12 @@
           <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
         </div>
         <div class="refinement-card refined">
-          <div class="refinement-label">Refined Query</div>
+          <div class="refinement-label">Final Query (before retrieval)</div>
           <div class="refinement-text" id="refinedQuery">—</div>
+        </div>
+        <div class="refinement-trace hidden" id="refinementTrace">
+          <div class="refinement-label">Expansion stages</div>
+          <ul class="trace-list" id="refinementTraceList"></ul>
         </div>
       </section>
 
