@@ -23,10 +23,13 @@ from utils.schemas import Document, SearchResult
 
 
 AVAILABLE_DATASETS: dict[str, dict[str, str]] = {
-    "beir/nq": {
-        "id": "beir/nq",
-        "label": "Natural Questions (BEIR/NQ)",
-        "description": "Open-domain QA passages from Google Natural Questions.",
+    "beir/webis-touche2020/v2": {
+        "id": "beir/webis-touche2020/v2",
+        "label": "Touché 2020 v2 (BEIR)",
+        "description": (
+            "Argument retrieval corpus from the Touché 2020 shared task "
+            "(args.me passages with official test qrels)."
+        ),
     },
     "beir/scifact": {
         "id": "beir/scifact",
@@ -346,6 +349,7 @@ class IRWebService:
                 refinement_options=request.refinement,
             )
             display_model = self._state.model if self._state else meta["model"]
+            enriched = meta.get("enriched_results") or []
         else:
             ranked, meta = _run_stub_search(
                 self._engine_holder,
@@ -355,22 +359,34 @@ class IRWebService:
             )
             display_model = self._state.model if self._state else self._stub_engine_model
 
+        if self._session is not None:
+            serialized_results = [
+                _presentation_from_enriched(
+                    item,
+                    meta["search_query"],
+                    display_model=display_model,
+                )
+                for item in enriched
+            ]
+        else:
+            serialized_results = [
+                _serialize_result(
+                    r,
+                    lambda doc_id: _resolve_stub_document(doc_id, self._stub_doc_map),
+                    meta["search_query"],
+                    display_model=display_model,
+                )
+                for r in ranked
+            ]
+
         payload: dict[str, Any] = {
             "query": meta["query"],
             "search_query": meta["search_query"],
             "refinement": meta["refinement"],
             "search_mode": meta["search_mode"],
             "enable_prf": meta.get("enable_prf", False),
-            "total": len(ranked),
-            "results": [
-                _serialize_result(
-                    r,
-                    self._resolve_document,
-                    meta["search_query"],
-                    display_model=display_model,
-                )
-                for r in ranked
-            ],
+            "total": len(serialized_results),
+            "results": serialized_results,
             "model": display_model,
             "use_stub": self._state.use_stub if self._state else False,
             "dataset": self._state.dataset if self._state else None,
@@ -687,6 +703,39 @@ def _resolve_model_key(model_id: str) -> str:
 
 def _engine_model_name(model_key: str) -> str:
     return config.MODEL_NAMES.get(model_key, model_key)
+
+
+def _resolve_stub_document(doc_id: str, stub_map: dict[str, Document]) -> Document | None:
+    return stub_map.get(doc_id)
+
+
+def _presentation_from_enriched(
+    enriched: dict[str, Any],
+    query_text: str,
+    display_model: str | None = None,
+) -> dict[str, Any]:
+    """Map runtime-enriched search rows to UI presentation fields."""
+    full_text = str(enriched.get("full_text", ""))
+    title = str(enriched.get("title", enriched.get("doc_id", "")))
+    model_name = display_model or str(enriched.get("model", ""))
+    score = float(enriched.get("score", 0.0))
+    snippet = _build_snippet(full_text, query_text)
+    score_pct = _score_to_percentage(score, model_name)
+    relevance = _relevance_level(score_pct)
+    return {
+        "rank": enriched.get("rank"),
+        "doc_id": enriched.get("doc_id"),
+        "score": score,
+        "score_percentage": score_pct,
+        "relevance_level": relevance,
+        "model": model_name,
+        "title": title,
+        "snippet": snippet,
+        "snippet_plain": _strip_html(snippet),
+        "full_text": full_text,
+        "text_resolved": enriched.get("text_resolved", bool(full_text)),
+        "resolution_source": enriched.get("resolution_source"),
+    }
 
 
 def _serialize_result(

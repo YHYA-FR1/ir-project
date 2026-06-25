@@ -322,7 +322,7 @@ def main() -> None:
     _render_sidebar()
 
     st.title("نظام استرجاع المعلومات")
-    st.caption("BEIR/NQ · TF-IDF · BM25 · Embeddings · Hybrid")
+    st.caption("Touché 2020 v2 · TF-IDF · BM25 · Embeddings · Hybrid")
 
     tab_search, tab_eval = st.tabs(["بحث", "تقييم"])
 

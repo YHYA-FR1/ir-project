@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import config
 from evaluation.report import RuntimeEvaluationArtifact
 
 
@@ -17,7 +18,7 @@ def test_runtime_evaluation_artifact_save_writes_json_csv_markdown(tmp_path: Pat
     }
     artifact = RuntimeEvaluationArtifact.from_runtime_run(
         mode="evaluation",
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         model="bm25",
         doc_limit=5000,
         query_limit=100,
@@ -38,7 +39,7 @@ def test_runtime_evaluation_artifact_save_writes_json_csv_markdown(tmp_path: Pat
 
     payload = json.loads(paths["json"].read_text(encoding="utf-8"))
     assert payload["metadata"]["mode"] == "evaluation"
-    assert payload["metadata"]["dataset_name"] == "beir/nq"
+    assert payload["metadata"]["dataset_name"] == config.DATASET_NAME
     assert payload["metadata"]["model"] == "bm25"
     assert payload["metadata"]["doc_limit"] == 5000
     assert payload["metadata"]["query_limit"] == 100

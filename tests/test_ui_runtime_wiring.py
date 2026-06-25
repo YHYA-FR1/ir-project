@@ -74,7 +74,7 @@ def test_build_indexed_session_uses_bm25_params(mock_documents) -> None:
 def test_ir_web_service_stub_index_and_basic_search() -> None:
     service = IRWebService()
     state = service.build_index(
-        IndexRequest(dataset="beir/nq", model="tfidf", use_stub=True, doc_limit=100)
+        IndexRequest(dataset=config.DATASET_NAME, model="tfidf", use_stub=True, doc_limit=100)
     )
     assert state.use_stub
     assert state.doc_count == 3
@@ -128,7 +128,7 @@ def test_ir_web_service_real_index_uses_runtime_session(
 
 
 @patch("ui.services.run_interactive_search")
-def test_ir_web_service_search_delegates_to_runtime(
+def test_ir_web_service_search_uses_runtime_enriched_results(
     mock_run_search: MagicMock,
 ) -> None:
     from utils.schemas import SearchResult
@@ -138,31 +138,34 @@ def test_ir_web_service_search_delegates_to_runtime(
     service._state = MagicMock()
     service._state.model = "bm25"
     service._state.use_stub = False
-    service._state.dataset = "beir/nq"
-    service._resolve_document = lambda doc_id: Document(
-        doc_id=doc_id,
-        text=f"content for {doc_id}",
-    )
+    service._state.dataset = config.DATASET_NAME
     mock_run_search.return_value = (
-        [SearchResult(doc_id="d1", score=1.0, rank=1, model="bm25")],
+        [SearchResult(doc_id="remote_doc", score=1.0, rank=1, model="bm25")],
         {
             "query": "test",
             "search_query": "test",
             "refinement": None,
-            "search_mode": "enhanced",
-            "enable_prf": True,
-            "runtime_settings": {"bm25_k1": 1.8, "bm25_b": 0.6},
+            "search_mode": "basic",
+            "enable_prf": False,
+            "model": "bm25",
+            "enriched_results": [
+                {
+                    "rank": 1,
+                    "doc_id": "remote_doc",
+                    "score": 1.0,
+                    "model": "bm25",
+                    "title": "Remote",
+                    "full_text": "Full remote document body.",
+                    "text_resolved": True,
+                    "resolution_source": "postgresql_or_stream",
+                }
+            ],
+            "runtime_settings": None,
         },
     )
 
-    payload = service.search(
-        SearchRequest(
-            query="test",
-            search_mode="enhanced",
-            refinement=RefinementOptions(enable_prf=True),
-        )
-    )
+    payload = service.search(SearchRequest(query="test", top_k=1))
+    assert payload["results"][0]["full_text"] == "Full remote document body."
 
     mock_run_search.assert_called_once()
-    assert payload["enable_prf"] is True
-    assert payload["runtime_settings"]["bm25_k1"] == 1.8
+    assert payload["enable_prf"] is False

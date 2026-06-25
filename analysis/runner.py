@@ -68,7 +68,14 @@ class ErrorAnalysisRunner:
 
         documents, queries, qrels = self._load_corpus()
         preprocessing = create_preprocessing_manager("evaluation")
-        doc_map = {doc.doc_id: doc for doc in documents}
+        from runtime.document_resolution import create_document_resolution_layer
+        from runtime.result_enrichment import build_document_text_index
+
+        document_resolver = create_document_resolution_layer(
+            dataset_name=cfg.dataset_name,
+            documents=documents,
+        )
+        doc_map = document_resolver.in_memory_map()
 
         records: list[QueryConditionDiagnostic] = []
         taxonomy: dict[str, list[str]] = {}
@@ -134,6 +141,15 @@ class ErrorAnalysisRunner:
             condition_summaries, stage_attributions, failure_clusters
         )
 
+        all_doc_ids: set[str] = set()
+        for record in records:
+            all_doc_ids.update(record.retrieved_doc_ids)
+            all_doc_ids.update(record.relevant_doc_ids)
+        document_text_index = build_document_text_index(
+            all_doc_ids,
+            document_resolver,
+        )
+
         report = ErrorAnalysisReport(
             records=records,
             best_conditions=best_conditions,
@@ -155,6 +171,12 @@ class ErrorAnalysisRunner:
                 "observations": observations,
                 "top_improved": [item.to_dict() for item in improved],
                 "top_degraded": [item.to_dict() for item in degraded],
+                "document_text_index": document_text_index,
+                "document_resolver": {
+                    "dataset_name": cfg.dataset_name,
+                    "in_memory_docs": len(documents),
+                    "postgresql_enabled": config.DOCUMENT_STORE_ENABLED,
+                },
             },
         )
         self._validate_report(report, queries, qrels, cfg.top_k)

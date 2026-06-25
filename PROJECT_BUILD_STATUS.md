@@ -148,6 +148,9 @@ main.py → EngineRuntime._run_stub()
   → SearchPipeline (StubRetriever, stub_placeholder, refinement حقيقي)
   → EvaluationService (qrels={} → مقاييس 0.0 عمداً)
 ```
+- **بيانات:** يحاول `peek_first_samples()` من Touché 2020 v2؛ يستمر بعينات افتراضية عند الفشل.
+- **خوارزميات:** stubs في الاسترجاع فقط.
+- **تحقق:** نجح التشغيل الفعلي 24/06/2026.
 
 ### `integrated` (الافتراضي)
 ```

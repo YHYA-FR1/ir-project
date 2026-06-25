@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import config
 from dataset.document_store.config import DocumentStoreConfig
 from dataset.document_store.factory import get_document_store, reset_document_store_cache
 from dataset.document_store.repository import PostgreSQLDocumentStore
@@ -69,41 +70,53 @@ def test_row_payload_maps_document_fields() -> None:
     )
     payload = store._row_payload(
         Document(doc_id="d1", title="Title", text="Body text"),
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         metadata={"source": "test"},
     )
     assert payload["doc_id"] == "d1"
     assert payload["title"] == "Title"
     assert payload["content"] == "Body text"
-    assert payload["dataset_name"] == "beir/nq"
+    assert payload["dataset_name"] == config.DATASET_NAME
 
 
-@patch("ui.services.get_document_store")
-def test_ir_web_service_resolves_documents_from_store(
-    mock_get_store: MagicMock,
-) -> None:
+def test_row_payload_preserves_long_titles() -> None:
+    store = PostgreSQLDocumentStore(
+        DocumentStoreConfig(
+            database_url="postgresql://localhost/test",
+            table_name="ir_documents_test",
+            batch_size=10,
+            enabled=True,
+        )
+    )
+    long_title = "x" * 1500
+    payload = store._row_payload(
+        Document(doc_id="d1", title=long_title, text="Body text"),
+        dataset_name=config.DATASET_NAME,
+        metadata=None,
+    )
+    assert len(payload["title"]) == 1500
+
+
+def test_document_resolution_layer_uses_postgres_after_memory() -> None:
+    from runtime.document_resolution import DocumentResolutionLayer
+
     mock_store = MagicMock()
     mock_store.get_by_id.return_value = Document(
         doc_id="remote_doc",
         title="Remote",
         text="Full remote document body.",
     )
-    mock_get_store.return_value = mock_store
-
-    service = IRWebService()
-    service._document_store = mock_store
-    service._session = MagicMock()
-    service._session.doc_map = {}
-    service._session.documents = []
-    service._state = MagicMock()
-    service._state.dataset = "beir/nq"
-
-    doc = service._resolve_document("remote_doc")
+    resolver = DocumentResolutionLayer(
+        dataset_name=config.DATASET_NAME,
+        in_memory={},
+        document_store=mock_store,
+    )
+    doc = resolver.resolve("remote_doc")
     assert doc is not None
     assert doc.text == "Full remote document body."
     mock_store.get_by_id.assert_called_once_with(
         "remote_doc",
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
     )
 
 

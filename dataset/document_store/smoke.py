@@ -11,6 +11,8 @@ from dataset.document_store.repository import PostgreSQLDocumentStore
 from ui.services import _serialize_result
 from utils.schemas import Document, SearchResult
 
+import config
+
 
 @dataclass
 class SmokeCheckResult:
@@ -94,9 +96,10 @@ def _check_top_k_display(store: PostgreSQLDocumentStore, dataset_name: str) -> S
         return SmokeCheckResult("top-k display fetch", False, str(exc))
 
 
-def run_smoke_checks(*, dataset_name: str = "__smoke__") -> SmokeReport:
+def run_smoke_checks(*, dataset_name: str | None = None) -> SmokeReport:
     reset_document_store_cache()
     report = SmokeReport()
+    resolved_dataset = dataset_name or config.DATASET_NAME
     settings = replace(DocumentStoreConfig.from_project_config(), enabled=True)
     try:
         store = PostgreSQLDocumentStore(settings)
@@ -118,8 +121,15 @@ def run_smoke_checks(*, dataset_name: str = "__smoke__") -> SmokeReport:
             f"Connected to table {store.settings.table_name!r}.",
         )
     )
-    report.add(_check_roundtrip(store, dataset_name))
-    report.add(_check_top_k_display(store, dataset_name))
+    report.add(
+        SmokeCheckResult(
+            "canonical dataset scope",
+            resolved_dataset == config.DATASET_NAME,
+            f"Smoke checks run against dataset {resolved_dataset!r}.",
+        )
+    )
+    report.add(_check_roundtrip(store, resolved_dataset))
+    report.add(_check_top_k_display(store, resolved_dataset))
     return report
 
 

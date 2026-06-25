@@ -48,6 +48,7 @@ class RuntimeEvaluationArtifact:
 
     metadata: dict[str, Any]
     metrics: dict[str, float]
+    document_enrichment: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @classmethod
     def from_runtime_run(
@@ -68,6 +69,7 @@ class RuntimeEvaluationArtifact:
         telemetry: dict[str, Any] | None = None,
         enable_prf: bool = False,
         evaluation_provenance: dict[str, Any] | None = None,
+        document_enrichment: dict[str, dict[str, str]] | None = None,
     ) -> RuntimeEvaluationArtifact:
         """Build an artifact from a completed ``EngineRuntime`` evaluation run."""
         stamp = timestamp or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -92,13 +94,17 @@ class RuntimeEvaluationArtifact:
         return cls(
             metadata=meta,
             metrics=dict(metrics),
+            document_enrichment=dict(document_enrichment or {}),
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload = {
             "metadata": dict(self.metadata),
             "metrics": {name: float(self.metrics[name]) for name in _METRIC_COLUMNS},
         }
+        if self.document_enrichment:
+            payload["document_enrichment"] = self.document_enrichment
+        return payload
 
     def to_markdown(self) -> str:
         meta = self.metadata

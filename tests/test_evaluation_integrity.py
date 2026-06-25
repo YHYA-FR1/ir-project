@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+import config
 from evaluation.evaluation_service import EvaluationService
 from evaluation.integrity import (
     EvaluationIntegrityError,
@@ -39,7 +40,7 @@ def _run_results() -> dict[str, list[SearchResult]]:
 
 def test_prepare_official_evaluation_aligns_qrels_and_run_results() -> None:
     bundle = prepare_official_evaluation(
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         queries=_queries(),
         qrels=_qrels(),
         run_results=_run_results(),
@@ -59,7 +60,7 @@ def test_rejects_synthetic_query_ids_in_run_results() -> None:
     }
     with pytest.raises(EvaluationIntegrityError, match="Synthetic"):
         prepare_official_evaluation(
-            dataset_name="beir/nq",
+            dataset_name=config.DATASET_NAME,
             queries=[Query(query_id="web_query", text="adhoc")],
             qrels={"web_query": {"d1": 1}},
             run_results=run_results,
@@ -71,7 +72,7 @@ def test_rejects_synthetic_query_ids_in_run_results() -> None:
 def test_rejects_non_official_query_ids() -> None:
     with pytest.raises(EvaluationIntegrityError, match="official"):
         prepare_official_evaluation(
-            dataset_name="beir/nq",
+            dataset_name=config.DATASET_NAME,
             queries=[Query(query_id="generated_99", text="fake")],
             qrels={},
             run_results={},
@@ -86,7 +87,7 @@ def test_excludes_queries_without_qrels_from_metrics() -> None:
         SearchResult(doc_id="d3", score=0.1, rank=1, model="tfidf"),
     ]
     bundle = prepare_official_evaluation(
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         queries=[
             *_queries(),
             Query(query_id="q3", text="gamma"),
@@ -113,7 +114,7 @@ def test_evaluation_service_uses_intersection_only() -> None:
 def test_run_official_evaluation_end_to_end() -> None:
     metrics, report = run_official_evaluation(
         EvaluationService(),
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         queries=_queries(),
         qrels=_qrels(),
         run_results=_run_results(),
@@ -128,7 +129,7 @@ def test_run_official_evaluation_end_to_end() -> None:
 def test_runtime_artifact_includes_evaluation_provenance() -> None:
     artifact = RuntimeEvaluationArtifact.from_runtime_run(
         mode="evaluation",
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         model="bm25",
         doc_limit=1000,
         query_limit=20,

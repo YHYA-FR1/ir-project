@@ -7,7 +7,7 @@
 
 ## 1. Executive summary
 
-The project is a **Service-Oriented Architecture (SOA)** information retrieval stack over **BEIR/NQ** (and SciFact in the UI). Four retrieval models (TF-IDF, BM25, Embeddings, Hybrid) share frozen contracts in `utils/schemas.py`. Production execution is owned by **`runtime/`**; research tooling is split across **`benchmark/`**, **`analysis/`**, and a standalone **`ui/`** entry point.
+The project is a **Service-Oriented Architecture (SOA)** information retrieval stack over **beir/webis-touche2020/v2** (and SciFact in the UI). Four retrieval models (TF-IDF, BM25, Embeddings, Hybrid) share frozen contracts in `utils/schemas.py`. Production execution is owned by **`runtime/`**; research tooling is split across **`benchmark/`**, **`analysis/`**, and a standalone **`ui/`** entry point.
 
 | Layer | Status | Owner |
 |-------|--------|-------|

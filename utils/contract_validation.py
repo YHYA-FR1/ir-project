@@ -265,7 +265,7 @@ def validate_ui_runtime_wiring() -> None:
     )
 
     cfg = runtime_config_from_index_settings(
-        dataset="beir/nq",
+        dataset=config.DATASET_NAME,
         model=config.MODEL_NAMES["hybrid"],
         doc_limit=100,
         bm25_k1=1.9,
@@ -305,7 +305,7 @@ def validate_runtime_evaluation_export() -> None:
     }
     artifact = RuntimeEvaluationArtifact.from_runtime_run(
         mode="evaluation",
-        dataset_name="beir/nq",
+        dataset_name=config.DATASET_NAME,
         model="tfidf",
         doc_limit=10,
         query_limit=5,
@@ -345,12 +345,11 @@ def validate_index_cache_roundtrip() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         cache_dir = Path(tmp)
         index.save(cache_dir)
-        key = IndexCacheKey(
+        key = make_cache_key(
             model="bm25",
-            dataset_name="beir/nq",
-            corpus_fingerprint="test",
-            lexical_profile="lexical_full",
-            doc_count=2,
+            dataset_name=config.DATASET_NAME,
+            documents=docs,
+            preprocessing=create_preprocessing_manager("integrated"),
             bm25_k1=1.5,
             bm25_b=0.75,
         )

@@ -7,25 +7,49 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent
 
 # Dataset
-DATASET_NAME = "beir/nq"
+DATASET_NAME = "beir/webis-touche2020/v2"
 DEFAULT_TOP_K = 10
+
+# Datasets superseded by DATASET_NAME — used only for one-time artifact purge.
+LEGACY_DATASET_NAMES: tuple[str, ...] = ("beir/nq",)
 
 # ── Full-run profile (STEP 1 — configuration only; does not auto-run) ──
 FULL = True
 
-# beir/nq test split — full evaluation scope when FULL is enabled
-FULL_DOC_COUNT = 2_681_468
-FULL_QUERY_LIMIT = 3452
+# beir/webis-touche2020/v2 test split — full evaluation scope when FULL is enabled
+FULL_DOC_COUNT = 382_545
+FULL_QUERY_LIMIT = 49
 FULL_DOC_LIMIT: int | None = None  # None → entire corpus (FULL_DOC_COUNT)
+
+# Official evaluation splits exposed by ir_datasets (single test split per BEIR corpus).
+OFFICIAL_EVALUATION_SPLITS: dict[str, dict[str, str]] = {
+    "beir/webis-touche2020/v2": {
+        "split": "test",
+        "query_source": "ir_datasets:beir/webis-touche2020/v2:queries_iter",
+        "qrel_source": "ir_datasets:beir/webis-touche2020/v2:qrels_iter",
+        "description": (
+            "BEIR Touché 2020 v2 official test queries and qrels (argument retrieval). "
+            "beir/webis-touche2020/v2 exposes one evaluation split; "
+            "training/dev splits are not loaded."
+        ),
+    },
+    "beir/scifact": {
+        "split": "test",
+        "query_source": "ir_datasets:beir/scifact:queries_iter",
+        "qrel_source": "ir_datasets:beir/scifact:qrels_iter",
+        "description": (
+            "BEIR SciFact official test queries and qrels via ir_datasets."
+        ),
+    },
+}
 
 # Scaling checkpoints (infrastructure probe + extended validation)
 SCALING_DOC_CHECKPOINTS: tuple[int, ...] = (
     1_000,
     10_000,
+    50_000,
     100_000,
     250_000,
-    500_000,
-    1_000_000,
     FULL_DOC_COUNT,
 )
 
@@ -66,8 +90,10 @@ MODEL_NAMES = {
 # Model parameters (placeholders)
 EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
-# On-disk index cache (bump when serialized index formats change).
-INDEX_CACHE_VERSION = 1
+# On-disk index cache (bump when serialized index formats or key schema change).
+INDEX_CACHE_VERSION = 3
+INDEX_ARTIFACT_FORMAT_VERSION = 1
+INDEX_CACHE_COMPRESSLEVEL = int(os.environ.get("IR_INDEX_CACHE_COMPRESSLEVEL", "6"))
 
 BM25_PARAMS = {
     "k1": 1.5,

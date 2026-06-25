@@ -56,6 +56,7 @@ class IndexedSession:
     preprocessing: PreprocessingManager
     documents: list[Document]
     doc_map: dict[str, Document]
+    document_resolver: DocumentResolutionLayer
     preprocessing_profile: str
     ranker: RankingService
 
@@ -137,7 +138,8 @@ def build_indexed_session(
         retriever=retriever,
         preprocessing=preprocessing,
         documents=documents,
-        doc_map={doc.doc_id: doc for doc in documents},
+        doc_map=document_resolver.in_memory_map(),
+        document_resolver=document_resolver,
         preprocessing_profile=profile,
         ranker=RankingService(ranker=ScoreRanker()),
     )
@@ -307,6 +309,7 @@ def run_interactive_search(
         "prf_skip_note": skip_note,
         "model": model,
         "dataset": session.runtime_cfg.dataset_name,
+        "enriched_results": enrich_search_results(ranked, session.document_resolver),
         "runtime_settings": {
             "bm25_k1": session.runtime_cfg.bm25_k1,
             "bm25_b": session.runtime_cfg.bm25_b,
