@@ -19,6 +19,10 @@ from query_refinement.refinement_config import RefinementConfig
 from query_refinement.refinement_logging import build_refinement_trace
 from ranking.ranking_service import RankingService
 from ranking.score_ranker import ScoreRanker
+from runtime.document_resolution import (
+    DocumentResolutionLayer,
+    create_document_resolution_layer,
+)
 from runtime.engine_runtime import build_retriever, execute_query_search
 from runtime.prf_mode import (
     apply_prf_support_to_config,
@@ -26,6 +30,7 @@ from runtime.prf_mode import (
     resolve_prf_runtime_state,
 )
 from runtime.refinement_context import build_refinement_runtime_context
+from runtime.result_enrichment import enrich_search_results
 from runtime.runtime_mode import RuntimeConfig
 from search_engine.search_service import SearchEngine
 from utils.schemas import Document, Query, SearchResult
@@ -132,6 +137,10 @@ def build_indexed_session(
     retriever = retrievers[primary_model]
     engine = SearchEngine(retrievers=retrievers)
     profile = preprocessing.profile_label_for_model(primary_model)
+    document_resolver = create_document_resolution_layer(
+        dataset_name=runtime_cfg.dataset_name,
+        documents=documents,
+    )
     return IndexedSession(
         runtime_cfg=runtime_cfg,
         engine=engine,

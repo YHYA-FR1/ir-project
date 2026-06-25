@@ -37,7 +37,13 @@ _dataset_cache: dict[str, Any] = {}
 
 
 def _resolve_dataset_name(dataset_name: Optional[str] = None) -> str:
-    return dataset_name or config.DATASET_NAME
+    name = dataset_name or config.DATASET_NAME
+    if name != config.DATASET_NAME:
+        raise DatasetLoadError(
+            f"Unsupported dataset {name!r}. "
+            f"Only {config.DATASET_NAME!r} is supported."
+        )
+    return name
 
 
 def _get_dataset(dataset_name: Optional[str] = None) -> Any:
@@ -282,3 +288,24 @@ def clear_dataset_cache() -> None:
     """Clear the in-memory dataset cache (useful for tests)."""
     _dataset_cache.clear()
     _document_by_id_cache.clear()
+
+
+def download_dataset(dataset_name: Optional[str] = None) -> dict[str, int]:
+    """Download and verify the full dataset via ir_datasets (streams all splits).
+
+    Triggers ir_datasets to fetch and cache corpus files locally, then counts
+    documents, queries, and qrel judgments. For beir/webis-touche2020/v2 this
+    is ~227 MB and ~382k documents.
+    """
+    name = _resolve_dataset_name(dataset_name)
+    _get_dataset(name)
+
+    doc_count = sum(1 for _ in _iter_raw_documents(name))
+    query_count = sum(1 for _ in _iter_raw_queries(name))
+    qrel_count = sum(1 for _ in _iter_raw_qrels(name))
+
+    return {
+        "documents": doc_count,
+        "queries": query_count,
+        "qrels": qrel_count,
+    }

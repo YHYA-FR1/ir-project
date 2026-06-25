@@ -179,7 +179,7 @@ class RAGService:
                 if context_block
                 else 0,
                 "context_uses_document_text": bool(context_block)
-                and "doc_id=" in context_block,
+                and "score=" in context_block,
             },
         )
 

@@ -19,22 +19,18 @@ from runtime.interactive_search import (
     runtime_config_from_index_settings,
 )
 from runtime.runtime_mode import RuntimeConfig
+from utils.doc_display import display_doc_number, display_title, passage_number
 from utils.schemas import Document, SearchResult
 
 
 AVAILABLE_DATASETS: dict[str, dict[str, str]] = {
-    "beir/webis-touche2020/v2": {
-        "id": "beir/webis-touche2020/v2",
+    config.DATASET_NAME: {
+        "id": config.DATASET_NAME,
         "label": "Touché 2020 v2 (BEIR)",
         "description": (
             "Argument retrieval corpus from the Touché 2020 shared task "
             "(args.me passages with official test qrels)."
         ),
-    },
-    "beir/scifact": {
-        "id": "beir/scifact",
-        "label": "SciFact (BEIR)",
-        "description": "Scientific claim verification corpus with biomedical abstracts.",
     },
 }
 
@@ -716,7 +712,13 @@ def _presentation_from_enriched(
 ) -> dict[str, Any]:
     """Map runtime-enriched search rows to UI presentation fields."""
     full_text = str(enriched.get("full_text", ""))
-    title = str(enriched.get("title", enriched.get("doc_id", "")))
+    doc_id = str(enriched.get("doc_id", ""))
+    title = str(
+        enriched.get("title")
+        or display_title(title=None, text=full_text or None, doc_id=doc_id)
+    )
+    doc_label = str(enriched.get("doc_label") or display_doc_number(doc_id))
+    doc_number = enriched.get("doc_number", passage_number(doc_id))
     model_name = display_model or str(enriched.get("model", ""))
     score = float(enriched.get("score", 0.0))
     snippet = _build_snippet(full_text, query_text)
@@ -724,7 +726,9 @@ def _presentation_from_enriched(
     relevance = _relevance_level(score_pct)
     return {
         "rank": enriched.get("rank"),
-        "doc_id": enriched.get("doc_id"),
+        "doc_id": doc_id,
+        "doc_number": doc_number,
+        "doc_label": doc_label,
         "score": score,
         "score_percentage": score_pct,
         "relevance_level": relevance,
@@ -746,7 +750,13 @@ def _serialize_result(
 ) -> dict[str, Any]:
     doc = resolve_document(result.doc_id)
     full_text = doc.text if doc else ""
-    title = doc.title if doc and doc.title else result.doc_id
+    title = display_title(
+        title=doc.title if doc else None,
+        text=full_text or None,
+        doc_id=result.doc_id,
+    )
+    doc_label = display_doc_number(result.doc_id)
+    doc_number = passage_number(result.doc_id)
     snippet = _build_snippet(full_text, query_text)
     score_pct = _score_to_percentage(result.score, result.model)
     relevance = _relevance_level(score_pct)
@@ -754,6 +764,8 @@ def _serialize_result(
     return {
         "rank": result.rank,
         "doc_id": result.doc_id,
+        "doc_number": doc_number,
+        "doc_label": doc_label,
         "score": round(result.score, 4),
         "score_percentage": score_pct,
         "relevance_level": relevance,

@@ -25,7 +25,7 @@ def test_cache_key_changes_when_dataset_changes(mock_documents) -> None:
     )
     second = make_cache_key(
         model=config.MODEL_NAMES["tfidf"],
-        dataset_name="beir/scifact",
+        dataset_name="other/unsupported-dataset",
         documents=mock_documents,
         preprocessing=preprocessing,
     )

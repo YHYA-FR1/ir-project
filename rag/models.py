@@ -19,10 +19,14 @@ class RAGSource:
     snippet: str
     title: str = ""
     rank: int = 0
+    doc_number: int | None = None
+    doc_label: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "doc_id": self.doc_id,
+            "doc_number": self.doc_number,
+            "doc_label": self.doc_label or self.doc_id,
             "score": self.score,
             "snippet": self.snippet,
             "title": self.title,

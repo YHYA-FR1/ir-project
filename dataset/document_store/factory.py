@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from dataset.document_store.config import DocumentStoreConfig
 from dataset.document_store.exceptions import DocumentStoreError
-from dataset.document_store.repository import PostgreSQLDocumentStore
 
-_store: PostgreSQLDocumentStore | None = None
+_store: object | None = None
 _store_failed = False
 
 
@@ -14,7 +13,7 @@ def get_document_store(
     *,
     settings: DocumentStoreConfig | None = None,
     required: bool = False,
-) -> PostgreSQLDocumentStore | None:
+) -> object | None:
     """Return a cached document store, or None when disabled/unavailable."""
     global _store, _store_failed
 
@@ -23,6 +22,8 @@ def get_document_store(
         if required:
             raise DocumentStoreError("Document store is disabled in configuration.")
         return None
+
+    from dataset.document_store.repository import PostgreSQLDocumentStore
 
     if _store_failed and settings is None:
         if required:

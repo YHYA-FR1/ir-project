@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 
-# Dataset
+# Dataset — sole supported corpus for this project
 DATASET_NAME = "beir/webis-touche2020/v2"
 DEFAULT_TOP_K = 10
 
-# Datasets superseded by DATASET_NAME — used only for one-time artifact purge.
-LEGACY_DATASET_NAMES: tuple[str, ...] = ("beir/nq",)
+# Superseded datasets — used only for one-time artifact purge via --purge-legacy-dataset.
+LEGACY_DATASET_NAMES: tuple[str, ...] = ("beir/nq", "beir/scifact")
 
 # ── Full-run profile (STEP 1 — configuration only; does not auto-run) ──
 FULL = True
@@ -31,14 +32,6 @@ OFFICIAL_EVALUATION_SPLITS: dict[str, dict[str, str]] = {
             "BEIR Touché 2020 v2 official test queries and qrels (argument retrieval). "
             "beir/webis-touche2020/v2 exposes one evaluation split; "
             "training/dev splits are not loaded."
-        ),
-    },
-    "beir/scifact": {
-        "split": "test",
-        "query_source": "ir_datasets:beir/scifact:queries_iter",
-        "qrel_source": "ir_datasets:beir/scifact:qrels_iter",
-        "description": (
-            "BEIR SciFact official test queries and qrels via ir_datasets."
         ),
     },
 }
@@ -89,6 +82,21 @@ MODEL_NAMES = {
 
 # Model parameters (placeholders)
 EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+EMBEDDING_ENCODE_BATCH_SIZE = int(os.environ.get("IR_EMBEDDING_ENCODE_BATCH_SIZE", "256"))
+
+# PostgreSQL document store (optional — UI full-text preview by doc_id)
+DOCUMENT_STORE_ENABLED = os.environ.get("IR_DOCUMENT_STORE_ENABLED", "").lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+DOCUMENT_STORE_DATABASE_URL = os.environ.get(
+    "IR_DOCUMENT_STORE_DATABASE_URL",
+    "postgresql://localhost:5432/ir_project",
+)
+DOCUMENT_STORE_TABLE_NAME = os.environ.get("IR_DOCUMENT_STORE_TABLE_NAME", "ir_documents")
+DOCUMENT_STORE_BATCH_SIZE = int(os.environ.get("IR_DOCUMENT_STORE_BATCH_SIZE", "500"))
 
 # On-disk index cache (bump when serialized index formats or key schema change).
 INDEX_CACHE_VERSION = 3

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 from runtime.document_resolution import DocumentResolutionLayer
+from utils.doc_display import display_doc_number, display_title, passage_number
 from utils.schemas import RunResults, SearchResult
 
 
@@ -14,13 +15,17 @@ def enrich_search_result(
 ) -> dict[str, Any]:
     """Attach resolved document fields to one ranked search result."""
     document = resolver.resolve(result.doc_id)
+    text = document.text if document else None
+    title_value = document.title if document else None
     payload: dict[str, Any] = {
         "rank": result.rank,
         "doc_id": result.doc_id,
+        "doc_number": passage_number(result.doc_id),
+        "doc_label": display_doc_number(result.doc_id),
         "score": round(float(result.score), 4),
         "model": result.model,
-        "title": document.title if document and document.title else result.doc_id,
-        "full_text": document.text if document else "",
+        "title": display_title(title=title_value, text=text, doc_id=result.doc_id),
+        "full_text": text or "",
         "text_resolved": document is not None,
         "resolution_source": _resolution_source(result.doc_id, resolver, document),
     }

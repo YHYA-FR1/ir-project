@@ -18,7 +18,7 @@ from utils.schemas import Document
 
 def test_runtime_config_from_index_settings_maps_dataset_and_bm25() -> None:
     cfg = runtime_config_from_index_settings(
-        dataset="beir/scifact",
+        dataset=config.DATASET_NAME,
         model="bm25",
         doc_limit=250,
         bm25_k1=2.0,
@@ -28,7 +28,7 @@ def test_runtime_config_from_index_settings_maps_dataset_and_bm25() -> None:
         hybrid_candidate_factor=3,
         rrf_k=60,
     )
-    assert cfg.dataset_name == "beir/scifact"
+    assert cfg.dataset_name == config.DATASET_NAME
     assert cfg.model == "bm25"
     assert cfg.doc_limit == 250
     assert cfg.bm25_k1 == 2.0
@@ -106,7 +106,7 @@ def test_ir_web_service_real_index_uses_runtime_session(
     service = IRWebService()
     state = service.build_index(
         IndexRequest(
-            dataset="beir/scifact",
+            dataset=config.DATASET_NAME,
             model="bm25",
             doc_limit=50,
             bm25_k1=1.8,
@@ -116,15 +116,15 @@ def test_ir_web_service_real_index_uses_runtime_session(
     )
 
     mock_load_documents.assert_called_once_with(
-        dataset_name="beir/scifact",
+        dataset_name=config.DATASET_NAME,
         limit=50,
     )
     runtime_cfg = mock_build_session.call_args[0][0]
     assert isinstance(runtime_cfg, RuntimeConfig)
-    assert runtime_cfg.dataset_name == "beir/scifact"
+    assert runtime_cfg.dataset_name == config.DATASET_NAME
     assert runtime_cfg.bm25_k1 == 1.8
     assert runtime_cfg.bm25_b == 0.6
-    assert state.dataset == "beir/scifact"
+    assert state.dataset == config.DATASET_NAME
 
 
 @patch("ui.services.run_interactive_search")

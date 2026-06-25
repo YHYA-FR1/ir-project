@@ -1008,6 +1008,14 @@ input[type="range"]::-webkit-slider-thumb:hover {
   white-space: nowrap;
 }
 
+.result-title {
+  margin: 4px 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+}
+
 .result-meta {
   display: flex;
   flex-wrap: wrap;

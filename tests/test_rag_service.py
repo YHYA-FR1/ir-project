@@ -72,10 +72,10 @@ def test_context_block_uses_document_text_not_ids_only(rag_documents) -> None:
     config = RAGConfig(max_context_chunks=3, max_context_length=4000, chunk_size=200)
     block, _ = build_context_block(results, rag_documents, config=config)
 
-    assert "doc_id=d1" in block  # citation metadata only
+    assert "Doc d1" in block  # citation uses human-readable doc label
     assert context_contains_document_text(block, rag_documents["d1"])
     assert "programming language" in block
-    assert block.count("doc_id=") >= 1
+    assert "doc_id=" not in block
     # Must not be IDs alone
     assert len(block) > 80
 

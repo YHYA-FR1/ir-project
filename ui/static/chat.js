@@ -169,8 +169,8 @@ function renderSources(data) {
     html += '<h3>Citations</h3>';
     html += sources.map((s) => `
       <div class="source-card">
-        <strong>${escapeHtml(s.title || s.doc_id)}</strong>
-        <div class="source-meta">doc_id=${escapeHtml(s.doc_id)} · score=${Number(s.score).toFixed(4)} · rank=${s.rank || '—'}</div>
+        <strong>${escapeHtml(s.title || s.doc_label || s.doc_id)}</strong>
+        <div class="source-meta">${escapeHtml(s.doc_label || (s.doc_number != null ? 'Doc #' + s.doc_number : s.doc_id))} · score=${Number(s.score).toFixed(4)} · rank=${s.rank || '—'}</div>
         <div>${escapeHtml(s.snippet || '')}</div>
       </div>
     `).join('');
@@ -180,9 +180,9 @@ function renderSources(data) {
     html += '<h3>Retrieved Documents</h3>';
     html += docs.map((d) => `
       <div class="retrieved-card">
-        <strong>${escapeHtml(d.title || d.doc_id)}</strong>
-        <div class="source-meta">score=${Number(d.score).toFixed(4)} · rank=${d.rank}</div>
-        <div>${escapeHtml(d.snippet || '')}</div>
+        <strong>${escapeHtml(d.title || d.doc_label || d.doc_id)}</strong>
+        <div class="source-meta">${escapeHtml(d.doc_label || (d.doc_number != null ? 'Doc #' + d.doc_number : d.doc_id))} · score=${Number(d.score).toFixed(4)} · rank=${d.rank}</div>
+        <div>${escapeHtml(d.snippet || d.snippet_plain || '')}</div>
       </div>
     `).join('');
   }

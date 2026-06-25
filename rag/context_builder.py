@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass
 
 from rag.models import RAGConfig, RAGSource
+from utils.doc_display import display_doc_number, display_title, passage_number
 from utils.schemas import Document, SearchResult
 
 _SNIPPET_MAX = 320
@@ -37,8 +38,9 @@ class DocumentChunk:
 
     def format_for_prompt(self, citation_index: int) -> str:
         title_line = f"title: {self.title}" if self.title else "title: (untitled)"
+        doc_label = display_doc_number(self.doc_id)
         return (
-            f"[{citation_index}] doc_id={self.doc_id} {title_line} "
+            f"[{citation_index}] {doc_label} {title_line} "
             f"score={self.score:.4f} chunk={self.chunk_index + 1}\n"
             f"{self.text}"
         )
@@ -51,7 +53,7 @@ def build_snippet(document: Document, *, max_chars: int = _SNIPPET_MAX) -> str:
         parts.append(document.title.strip())
     if document.text:
         parts.append(document.text.strip())
-    combined = " — ".join(parts) if parts else document.doc_id
+    combined = " — ".join(parts) if parts else display_doc_number(document.doc_id)
     combined = re.sub(r"\s+", " ", combined)
     if len(combined) <= max_chars:
         return combined
@@ -109,7 +111,7 @@ def build_document_chunks(
 ) -> list[DocumentChunk]:
     """Chunk one retrieved document's title + full text for LLM grounding."""
     if document is None:
-        fallback = f"(Document text unavailable for doc_id={result.doc_id})"
+        fallback = f"(Document text unavailable for {display_doc_number(result.doc_id)})"
         return [
             DocumentChunk(
                 doc_id=result.doc_id,
@@ -121,22 +123,27 @@ def build_document_chunks(
             )
         ]
 
-    title = (document.title or "").strip()
+    raw_title = (document.title or "").strip()
+    display = display_title(
+        title=document.title,
+        text=document.text,
+        doc_id=document.doc_id,
+    )
     body = (document.text or "").strip()
-    if title and body:
-        source_text = f"{title}. {body}"
+    if raw_title and body:
+        source_text = f"{raw_title}. {body}"
     elif body:
         source_text = body
-    elif title:
-        source_text = title
+    elif display:
+        source_text = display
     else:
-        source_text = f"(Empty document body for doc_id={document.doc_id})"
+        source_text = f"(Empty document body for {display_doc_number(document.doc_id)})"
 
     text_slices = chunk_document_text(source_text, max_chars=chunk_size)
     return [
         DocumentChunk(
             doc_id=result.doc_id,
-            title=title,
+            title=display,
             text=slice_text,
             chunk_index=index,
             score=float(result.score),
@@ -154,15 +161,23 @@ def build_sources(
     sources: list[RAGSource] = []
     for result in results:
         document = documents.get(result.doc_id)
+        doc_label = display_doc_number(result.doc_id)
+        doc_number = passage_number(result.doc_id)
         if document is None:
-            snippet = f"Document {result.doc_id}"
-            title = ""
+            snippet = doc_label
+            title = display_title(title=None, text=None, doc_id=result.doc_id)
         else:
             snippet = build_snippet(document)
-            title = document.title or ""
+            title = display_title(
+                title=document.title,
+                text=document.text,
+                doc_id=result.doc_id,
+            )
         sources.append(
             RAGSource(
                 doc_id=result.doc_id,
+                doc_number=doc_number,
+                doc_label=doc_label,
                 score=float(result.score),
                 snippet=snippet,
                 title=title,

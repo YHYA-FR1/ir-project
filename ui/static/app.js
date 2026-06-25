@@ -727,8 +727,9 @@ function renderResults(data) {
       <div class="result-top">
         <div class="result-left">
           <span class="rank-badge">Rank #${r.rank}</span>
+          <h3 class="result-title">${escapeHtml(r.title || r.doc_label || r.doc_id)}</h3>
           <div class="result-meta">
-            <span>ID: <strong>${r.doc_id}</strong></span>
+            <span>Doc: <strong>${escapeHtml(r.doc_label || (r.doc_number != null ? 'Doc #' + r.doc_number : r.doc_id))}</strong></span>
             <span>Score: <strong>${r.score}</strong></span>
             <span>Model: <strong>${formatModelLabel(r.model)}</strong></span>
           </div>
@@ -766,9 +767,10 @@ function formatRelevance(level) {
 
 function openModal(result) {
   state.currentDoc = result;
-  $('#modalTitle').textContent = result.title || result.doc_id;
+  $('#modalTitle').textContent = result.title || result.doc_label || result.doc_id;
   $('#modalMeta').innerHTML = `
     <span>Rank #${result.rank}</span>
+    <span>Doc: ${escapeHtml(result.doc_label || (result.doc_number != null ? 'Doc #' + result.doc_number : result.doc_id))}</span>
     <span>Score: ${result.score}</span>
     <span>Model: ${result.model}</span>
     <span>${formatRelevance(result.relevance_level)}</span>`;

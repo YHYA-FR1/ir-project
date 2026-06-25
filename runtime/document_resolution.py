@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+import config
 from utils.schemas import Document
 
 
@@ -108,7 +109,7 @@ def create_document_resolution_layer(
     document_store: Any | None = None,
 ) -> DocumentResolutionLayer:
     """Build the shared resolver for a runtime session or evaluation run."""
-    if document_store is None:
+    if document_store is None and config.DOCUMENT_STORE_ENABLED:
         from dataset.document_store.factory import get_document_store
 
         document_store = get_document_store()
