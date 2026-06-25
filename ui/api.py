@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+import config
 from dataset.loader import DatasetLoadError
 from ui.services import (
     AVAILABLE_DATASETS,
@@ -51,8 +52,8 @@ app.add_middleware(
 class RefinementOptionsPayload(BaseModel):
     spell_correction: bool = True
     synonym_expansion: bool = False
-    query_suggestions: bool = False
     query_reformulation: bool = True
+    enable_prf: bool = False
 
 
 class IndexPayload(BaseModel):
@@ -85,8 +86,8 @@ def _refinement_from_payload(payload: RefinementOptionsPayload) -> RefinementOpt
     return RefinementOptions(
         spell_correction=payload.spell_correction,
         synonym_expansion=payload.synonym_expansion,
-        query_suggestions=payload.query_suggestions,
         query_reformulation=payload.query_reformulation,
+        enable_prf=payload.enable_prf,
     )
 
 
@@ -105,6 +106,7 @@ async def get_config() -> dict[str, Any]:
         "models": list(MODEL_CATALOG.values()),
         "default_top_k": 10,
         "bm25_defaults": {"k1": 1.5, "b": 0.75},
+        "prf_supported_models": list(config.QUERY_REFINEMENT.get("prf_enabled_models", ("tfidf", "bm25"))),
         "hybrid_options": {
             "modes": list(HybridRetriever.SUPPORTED_MODES),
             "fusion_strategies": list(HybridRetriever.SUPPORTED_FUSION_STRATEGIES),

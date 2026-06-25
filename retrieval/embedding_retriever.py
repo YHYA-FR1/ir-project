@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any, Callable, Protocol, runtime_checkable
 
 import numpy as np
@@ -103,6 +105,7 @@ class EmbeddingRetriever(BaseRetriever):
         encoder: TextEncoder | Callable[[list[str]], np.ndarray] | None = None,
         text_profile: EmbeddingTextProfile | None = None,
         text_preparer: Callable[[str], str] | None = None,
+        doc_vectors: np.ndarray | None = None,
     ) -> None:
         self._documents = documents
         self._doc_ids = [doc.doc_id for doc in documents]
@@ -118,7 +121,9 @@ class EmbeddingRetriever(BaseRetriever):
         self._doc_vectors: np.ndarray | None = None
         self._doc_prepare_count = len(documents)
 
-        if self._doc_texts:
+        if doc_vectors is not None:
+            self._doc_vectors = np.asarray(doc_vectors, dtype=float)
+        elif self._doc_texts:
             self._doc_vectors = np.asarray(self._encode(self._doc_texts), dtype=float)
         else:
             self._doc_vectors = np.empty((0, 0), dtype=float)
@@ -145,6 +150,60 @@ class EmbeddingRetriever(BaseRetriever):
     def _encode(self, texts: list[str]) -> np.ndarray:
         encoder = self._resolve_encoder()
         return np.asarray(encoder(texts), dtype=float)
+
+    def save(self, path: Path) -> None:
+        """Persist document embedding vectors for cache reuse."""
+        if self._doc_vectors is None:
+            raise ValueError("Cannot save embeddings before vectors are built")
+
+        path = Path(path)
+        path.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(path / "vectors.npz", vectors=self._doc_vectors)
+        payload = {
+            "doc_ids": self._doc_ids,
+            "embedding_model_name": self._embedding_model_name,
+            "profile_name": self._profile.profile_name,
+            "doc_prepare_count": self._doc_prepare_count,
+        }
+        (path / "embedding_meta.json").write_text(
+            json.dumps(payload, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+
+    @classmethod
+    def load_cached(
+        cls,
+        documents: list[Document],
+        path: Path,
+        *,
+        text_profile: EmbeddingTextProfile,
+        model_name: str,
+        encoder: TextEncoder | Callable[[list[str]], np.ndarray] | None = None,
+    ) -> EmbeddingRetriever | None:
+        """Load cached vectors when metadata and corpus ids align."""
+        path = Path(path)
+        vectors_path = path / "vectors.npz"
+        meta_path = path / "embedding_meta.json"
+        if not vectors_path.is_file() or not meta_path.is_file():
+            return None
+
+        payload = json.loads(meta_path.read_text(encoding="utf-8"))
+        expected_ids = [doc.doc_id for doc in documents]
+        if payload.get("doc_ids") != expected_ids:
+            return None
+        if payload.get("embedding_model_name") != model_name:
+            return None
+        if payload.get("profile_name") != text_profile.profile_name:
+            return None
+
+        vectors = np.load(vectors_path)["vectors"]
+        return cls(
+            documents,
+            model_name=model_name,
+            encoder=encoder,
+            text_profile=text_profile,
+            doc_vectors=np.asarray(vectors, dtype=float),
+        )
 
     def search(
         self,

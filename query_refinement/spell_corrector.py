@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from query_refinement.base_refiner import SpellCorrector
+from query_refinement.base import SpellCorrector
 
 # Curated typo map for common IR/search queries. Extend as needed.
 _COMMON_CORRECTIONS: dict[str, str] = {

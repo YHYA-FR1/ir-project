@@ -79,29 +79,28 @@ Do not change it without team coordination.
 | **أحمد** | `extra_features/rag/` | RAG extra feature (independently testable) |
 | **محمد** | `search_engine/`, `evaluation/`, `main.py` | Search engine core, evaluation pipeline, system integration |
 
-### Shared (read-only for most members)
+### Shared / integration (current state)
 
 | Module | Purpose |
 |---|---|
-| `utils/schemas.py` | Frozen data contracts — import only, do not redefine |
-| `retrieval/base.py` | Frozen retriever interface — extend, do not alter signature |
-| `config.py` | Project-wide constants |
-| `dataset/` | Dataset loading entry point |
-| `pipeline/` | End-to-end orchestration (owned by integration lead) |
-| `query_refinement/` | Query refinement stubs |
-| `ranking/` | Ranking placeholder |
-| `ui/` | UI entry point stub |
+| `utils/schemas.py` | Frozen data contracts — import only |
+| `runtime/` | **Production orchestration** — `EngineRuntime`, `build_retriever`, cache |
+| `pipeline/` | Stub demo pipeline + PRF orchestration |
+| `benchmark/`, `analysis/` | Research runners (separate CLI flags) |
+| `ui/` | Standalone web UI (delegates to runtime) |
+| `query_refinement/` | Multi-phase query refinement service |
+| `ranking/` | Score ranking; hybrid fusion is in `retrieval/` |
 
 ---
 
 ## 4) Integration Rules
 
 1. **Implement only inside your assigned module** unless coordinated with the team.
-2. **Import shared contracts** from `utils/schemas.py` — never duplicate `Document`, `Query`, or `SearchResult`.
-3. **Follow the frozen retriever signature** — `search(query_text, top_k=10, **kwargs) -> list[SearchResult]`.
-4. **Do not modify** `utils/schemas.py`, `retrieval/base.py`, or `search_engine/` without محمد's approval.
-5. **Test your module independently** before integrating into the pipeline.
-6. **Do not implement real IR logic** in shared/integration modules during day 1.
+2. **Import shared contracts** from `utils/schemas.py` — never duplicate types.
+3. **Follow the frozen retriever signature** — `search(query_text, top_k=10, **kwargs)`.
+4. **Production runs go through `runtime/`** — do not wire retrievers manually in `main.py`.
+5. **Test your module independently** before integrating.
+6. **Architecture reference:** see [`ARCHITECTURE.md`](ARCHITECTURE.md) for service ownership and diagrams.
 
 ---
 
@@ -110,10 +109,9 @@ Do not change it without team coordination.
 Run from project root:
 
 ```bash
-python main.py
+python main.py --mode stub
 ```
 
-`main.py` runs lightweight contract checks before the pipeline sanity check.
 Validation helpers live in [`utils/contract_validation.py`](utils/contract_validation.py).
 
 ---

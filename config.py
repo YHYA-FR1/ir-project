@@ -10,6 +10,29 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 DATASET_NAME = "beir/nq"
 DEFAULT_TOP_K = 10
 
+# ── Full-run profile (STEP 1 — configuration only; does not auto-run) ──
+FULL = True
+
+# beir/nq test split — full evaluation scope when FULL is enabled
+FULL_DOC_COUNT = 2_681_468
+FULL_QUERY_LIMIT = 3452
+FULL_DOC_LIMIT: int | None = None  # None → entire corpus (FULL_DOC_COUNT)
+
+# Scaling checkpoints (infrastructure probe + extended validation)
+SCALING_DOC_CHECKPOINTS: tuple[int, ...] = (
+    1_000,
+    10_000,
+    100_000,
+    250_000,
+    500_000,
+    1_000_000,
+    FULL_DOC_COUNT,
+)
+
+# Medium-range pre-full test for STEP 3
+MEDIUM_DOC_LIMIT = 100_000
+MEDIUM_QUERY_LIMIT = FULL_QUERY_LIMIT
+
 # Data paths
 DATA_DIR = PROJECT_ROOT / "data"
 RAW_DATA_DIR = DATA_DIR / "raw"
@@ -43,6 +66,9 @@ MODEL_NAMES = {
 # Model parameters (placeholders)
 EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
+# On-disk index cache (bump when serialized index formats change).
+INDEX_CACHE_VERSION = 1
+
 BM25_PARAMS = {
     "k1": 1.5,
     "b": 0.75,
@@ -56,12 +82,32 @@ HYBRID_PARAMS = {
     "rrf_k": 60,
 }
 
-# Level-2 query refinement (deterministic; optional WordNet synonyms)
+# Query refinement: Phase 1 (static) + optional Phase 2 (WordNet) + optional Phase 3 (PRF)
 QUERY_REFINEMENT = {
     "enable_spell_correction": True,
     "enable_synonym_expansion": False,
+    "enable_wordnet_expansion": False,
+    "enable_embedding_expansion": False,
+    "enable_prf": False,
     "synonym_source": "static",
     "enable_rewriting": True,
     "max_expansions": 2,
+    "max_expansions_per_token": 1,
     "lowercase": True,
+    "prf_top_k": 10,
+    "prf_expansion_size": 5,
+    "prf_alpha": 0.7,
+    "prf_beta": 0.3,
+    "prf_min_term_frequency": 2,
+    "prf_min_idf": 1.0,
+    "prf_max_query_growth_ratio": 1.5,
+    "prf_enabled_models": ("tfidf", "bm25"),
+    "prf_fallback_to_original": True,
+    "prf_rerun_search": False,
+    "prf_reject_without_improvement": False,
+    "embedding_expansion_size": 3,
+    "embedding_neighbor_pool": 20,
+    "embedding_max_query_growth_ratio": 1.5,
+    "embedding_min_relative_similarity": 0.7,
+    "embedding_fallback_to_original": True,
 }

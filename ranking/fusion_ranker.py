@@ -1,22 +1,37 @@
-"""Fusion ranker skeleton for multi-retriever score combination."""
+"""Backward-compatible shim for hybrid result fusion.
+
+Canonical fusion lives in ``retrieval.hybrid_retriever`` (``fuse_rrf``,
+``fuse_weighted``), which ``HybridRetriever`` calls in parallel mode.
+``FusionRanker`` delegates there for imports that predate that decision.
+"""
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
+import config
 from ranking.base_ranker import BaseRanker
 from ranking.score_ranker import ScoreRanker
+from retrieval.hybrid_retriever import fuse_rrf, fuse_weighted
 from utils.schemas import SearchResult
+
+_DEPRECATION_MESSAGE = (
+    "FusionRanker is deprecated. Hybrid fusion is owned by "
+    "retrieval.hybrid_retriever (fuse_rrf, fuse_weighted) via HybridRetriever. "
+    "Import those functions or use HybridRetriever directly."
+)
 
 
 class FusionRanker(BaseRanker):
-    """Skeleton ranker for future weighted fusion and RRF strategies.
+    """Deprecated compatibility wrapper around hybrid fusion helpers.
 
-    Designed to eventually combine outputs from multiple retrievers
-    (e.g. BM25 + embeddings) without embedding model-specific logic here.
+    New code should use ``HybridRetriever`` or import ``fuse_rrf`` /
+    ``fuse_weighted`` from ``retrieval.hybrid_retriever``.
     """
 
     def __init__(self, strategy: str = "weighted") -> None:
+        warnings.warn(_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=2)
         self.strategy = strategy
         self._fallback = ScoreRanker()
 
@@ -25,7 +40,7 @@ class FusionRanker(BaseRanker):
         results: list[SearchResult],
         **kwargs: Any,
     ) -> list[SearchResult]:
-        """Rank a single result list or delegate to a fusion strategy."""
+        """Rank a single result list or delegate to hybrid fusion helpers."""
         result_lists = kwargs.get("result_lists")
         if result_lists is not None:
             return self.fuse(result_lists, **kwargs)
@@ -52,8 +67,12 @@ class FusionRanker(BaseRanker):
         weights: dict[str, float] | None = None,
         **kwargs: Any,
     ) -> list[SearchResult]:
-        """Combine scores with per-model weights. Implementation pending."""
-        raise NotImplementedError("Weighted score fusion is not implemented yet.")
+        """Delegate to ``retrieval.hybrid_retriever.fuse_weighted``."""
+        return fuse_weighted(
+            result_lists,
+            weights=weights,
+            model_name=kwargs.get("model_name", config.MODEL_NAMES["hybrid"]),
+        )
 
     def fuse_rrf(
         self,
@@ -61,5 +80,9 @@ class FusionRanker(BaseRanker):
         k: int = 60,
         **kwargs: Any,
     ) -> list[SearchResult]:
-        """Combine rankings with reciprocal rank fusion. Implementation pending."""
-        raise NotImplementedError("Reciprocal rank fusion is not implemented yet.")
+        """Delegate to ``retrieval.hybrid_retriever.fuse_rrf``."""
+        return fuse_rrf(
+            result_lists,
+            k=k,
+            model_name=kwargs.get("model_name", config.MODEL_NAMES["hybrid"]),
+        )

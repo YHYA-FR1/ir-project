@@ -1,7 +1,8 @@
 # تقرير حالة المشروع — نظام استرجاع المعلومات (IR)
 
-> **تاريخ التقرير:** يونيو 2026
-> **الحالة العامة:** الأساس المعماري مكتمل — جاهز للتطبيق الفعلي
+> **تاريخ التقرير:** يونيو 2026 (محدّث)  
+> **الحالة العامة:** نظام IR تشغيلي — مسترجعات حقيقية، runtime، benchmark، ablation، تحليل أخطاء، وUI مستقل  
+> **المرجع المعماري:** [`ARCHITECTURE.md`](ARCHITECTURE.md) — مخطط SOA ومطابقة الملفات
 
 ---
 
@@ -32,27 +33,29 @@
 
 ## 2) ما تم بناؤه حتى الآن
 
-### 2.1 البنية المعمارية (SOA Skeleton)
+### 2.1 البنية المعمارية (SOA — مطابقة للكود)
 
-اكتمل هيكل المجلدات الكامل مع ملفات `__init__.py` في كل وحدة:
+راجع [`ARCHITECTURE.md`](ARCHITECTURE.md) للمخططات الكاملة. ملخص المجلدات:
 
 ```
 IR_Project/
-├── main.py                      ✅ نقطة الدخول الوحيدة
-├── config.py                    ✅ ثوابت المشروع المركزية
-├── utils/schemas.py             ✅ العقود المشتركة المجمدة
-├── utils/contract_validation.py ✅ اختبارات العقود التلقائية
-├── dataset/loader.py            ✅ نقطة وصول البيانات (جزئي)
-├── preprocessing/               ✅ الواجهة جاهزة — التنفيذ معلق
-├── indexing/                    ✅ الواجهة جاهزة — التنفيذ معلق
-├── retrieval/                   ✅ الواجهة جاهزة — التنفيذ معلق
-├── search_engine/               ✅ مكتمل بالكامل
-├── query_refinement/            ✅ الواجهة جاهزة — التنفيذ معلق
-├── ranking/                     ✅ مكتمل بالكامل
-├── evaluation/                  ✅ مكتمل بالكامل
-├── pipeline/                    ✅ مكتمل بالكامل
-├── extra_features/rag/          ✅ الواجهة جاهزة — التنفيذ معلق
-└── ui/                          ✅ الواجهة جاهزة — التنفيذ معلق
+├── main.py                      ✅ CLI → runtime / benchmark / ablation / analysis
+├── config.py                    ✅ ثوابت ومسارات الفهارس والنتائج
+├── ARCHITECTURE.md              ✅ خريطة SOA (مصدر معماري)
+├── runtime/                     ✅ EngineRuntime — المالك التشغيلي للإنتاج
+├── dataset/loader.py            ✅ تحميل كامل (documents, queries, qrels)
+├── preprocessing/                 ✅ PreprocessingManager + ملفات شخصية
+├── indexing/                    ✅ TF-IDF + BM25 + index_cache + retriever_cache
+├── retrieval/                   ✅ أربعة مسترجعات + دمج Hybrid
+├── search_engine/               ✅ SearchEngine راوتر
+├── query_refinement/            ✅ مراحل 1–4 (1 افتراضياً)
+├── pipeline/                    ✅ stub pipeline + prf_orchestration
+├── ranking/                     ✅ ScoreRanker + FusionRanker shim
+├── evaluation/                  ✅ مقاييس + تصدير evaluation mode
+├── benchmark/                   ✅ benchmark + ablation
+├── analysis/                    ✅ error analysis per-query
+├── ui/                          ✅ FastAPI + static + Streamlit (مدخل مستقل)
+└── extra_features/rag/          ⏳ stub
 ```
 
 ### 2.2 العقود المشتركة (`utils/schemas.py`)
@@ -70,7 +73,7 @@ IR_Project/
 
 مكتملة بالكامل:
 - **`ScoreRanker`**: ترتيب بالدرجة تنازلياً مع كسر التعادل بالـ doc_id
-- **`FusionRanker`**: هيكل جاهز للدمج المستقبلي (weighted fusion + RRF) — التنفيذ معلق
+- **`FusionRanker`**: shim مُهمَل — يفوّض إلى `fuse_rrf` / `fuse_weighted` في `retrieval/hybrid_retriever.py` (المالك الرسمي للدمج)
 - **`RankingService`**: نقطة الدخول عبر Dependency Injection
 
 ### 2.5 خدمة التقييم (`evaluation/`)
@@ -92,64 +95,69 @@ Dataset Loader → Preprocessing → Query Refinement → SearchEngine
 
 ### 2.7 محمّل البيانات (`dataset/loader.py`)
 
-جزئي — `load_dataset()` و `peek_first_samples()` تعملان. دوال تحميل الوثائق والاستعلامات لا تزال `NotImplementedError`.
+**مكتمل** — `load_documents()`, `load_queries()`, `load_qrels()`, `peek_first_samples()` عبر `ir_datasets`.  
+يُستخدم من `EngineRuntime`, `benchmark/`, `analysis/`, و`ui/`.
 
-### 2.8 Stubs المقصودة (جاهزة للتنفيذ لاحقاً)
+### 2.8 مكوّنات غير مكتملة أو stub فقط
 
 | المكون | الملف | الحالة |
 |---|---|---|
-| المعالجة المسبقة | `preprocessing/text_preprocessor.py` | Stub — `TextPreprocessor.preprocess()` |
-| فهرس TF-IDF | `indexing/tfidf_index.py` | Stub — `TfidfIndex` |
-| فهرس BM25 | `indexing/bm25_index.py` | Stub — `BM25Index` |
-| مسترجع TF-IDF | `retrieval/tfidf_retriever.py` | Stub — `TfidfRetriever.search()` |
-| مسترجع BM25 | `retrieval/bm25_retriever.py` | Stub — `BM25Retriever.search()` |
-| مسترجع Embeddings | `retrieval/embedding_retriever.py` | Stub — `EmbeddingRetriever.search()` |
-| مسترجع Hybrid | `retrieval/hybrid_retriever.py` | Stub — `HybridRetriever.search()` |
-| RAG | `extra_features/rag/rag_service.py` | Stub — `RAGService` |
-| تحسين الاستعلام | `query_refinement/query_refiner.py` | Stub — `QueryRefiner.refine()` |
-| واجهة المستخدم | `ui/app.py` | Stub — `main()` |
-| دمج الفيوجن | `ranking/fusion_ranker.py` | Stub جزئي — `fuse_weighted()` و `fuse_rrf()` |
+| RAG | `extra_features/rag/rag_service.py` | Stub — `NotImplementedError` |
+| `download_dataset()` | `dataset/loader.py` | غير مُعرَّف — `download_dataset.py` معطوب |
+| Benchmark enhanced | `benchmark/enhancements.py` | RAG provider غير متاح → enhanced ≈ baseline |
+| دمج UI في `main.py` | — | UI مدخل مستقل (`python -m ui`) |
+| مراحل refinement 2–4 | `config.QUERY_REFINEMENT` | مُنفَّذة لكن **معطّلة افتراضياً** |
 
 ---
 
 ## 3) تدفق المعمارية الحالية
 
+### مسار الإنتاج (`integrated` / `evaluation`)
+
 ```
-┌────────────────────────────────────────────────────────────────────┐
-│                        pipeline/search_pipeline.py                 │
-│                                                                     │
-│  1. dataset/loader.py          ← تحميل أول وثيقة/استعلام/qrel     │
-│         │                                                           │
-│  2. preprocessing/             ← تحويل النص إلى tokens             │
-│         │                                                           │
-│  3. query_refinement/          ← تحسين الاستعلام (passthrough حالياً) │
-│         │                                                           │
-│  4. search_engine/             ← توجيه الطلب إلى المُسترجع        │
-│         │                                                           │
-│  5. retrieval/[model]          ← تنفيذ الاسترجاع الفعلي            │
-│         │                                                           │
-│  6. ranking/                   ← ترتيب النتائج وتعيين الرتب        │
-│         │                                                           │
-│  7. evaluation/                ← حساب P@K, Recall, MAP, nDCG       │
-│         │                                                           │
-│  8. ui/                        ← عرض النتائج (معلق)               │
-└────────────────────────────────────────────────────────────────────┘
+main.py → EngineRuntime._run_real_pipeline()
+  → dataset.loader
+  → PreprocessingManager
+  → build_retriever() [cache → rebuild fallback]
+  → SearchEngine → Retriever
+  → QueryRefinementService (+ PRF orchestration if enabled)
+  → RankingService(ScoreRanker)
+  → EvaluationService
+  → [evaluation mode] RuntimeEvaluationArtifact → results/metrics/
 ```
 
-**الأجزاء الحقيقية (تعمل الآن):**
-- SearchEngine Router ✅
-- RankingService + ScoreRanker ✅
-- EvaluationService (P@K, Recall, MAP, nDCG) ✅
-- Pipeline orchestration ✅
-- Contract validation ✅
+### مسار stub
 
-**الأجزاء في وضع Stub (تنتظر التنفيذ):**
-- Preprocessing → ريما
-- Indexing + TF-IDF retrieval → يزن
-- BM25 / Embeddings / Hybrid → يحيى
-- RAG → أحمد
-- UI → يزن
-- Query refinement → مفتوح
+```
+main.py → EngineRuntime._run_stub()
+  → validate_all_contracts()
+  → pipeline.create_default_pipeline()  [StubRetriever demo]
+```
+
+### مسارات بحثية منفصلة
+
+| الأمر | المالك |
+|---|---|
+| `--benchmark` | `benchmark/runner.py` |
+| `--ablation` | `benchmark/ablation_runner.py` |
+| `--error-analysis` | `analysis/runner.py` |
+| `python -m ui` | `ui/services.py` → `runtime/interactive_search.py` |
+
+```mermaid
+flowchart TB
+  MAIN[main.py] --> RT[runtime/EngineRuntime]
+  MAIN --> BENCH[benchmark/]
+  MAIN --> ANAL[analysis/]
+  UI[ui/] --> IS[runtime/interactive_search]
+  RT --> RET[retrieval/]
+  RT --> EV[evaluation/]
+  BENCH --> RET
+  ANAL --> RET
+```
+
+**ما يعمل الآن (حقيقي):** preprocessing، indexing، أربعة مسترجعات، refinement مرحلة 1، ranking، evaluation، runtime، benchmark، ablation، error analysis، UI تفاعلي.
+
+**ما لا يزال stub أو اختياري:** RAG؛ refinement مراحل 2–4 (افتراضياً off)؛ دمج UI في `main.py`.
 
 ---
 
@@ -264,18 +272,18 @@ ranked_results = ranking_service.rank(raw_retrieval_results)
 - لا يتغير المدخل في المكان (`immutable`)
 - القائمة الفارغة تُعيد قائمة فارغة
 
-### للمستقبل: `FusionRanker`
-عند دمج BM25 مع التضمينات، استخدم:
+### دمج Hybrid (المالك الرسمي: `retrieval/hybrid_retriever.py`)
+للاستخدام المباشر أو عبر `HybridRetriever` في الوضع الموازي:
 ```python
-from ranking.fusion_ranker import FusionRanker
+from retrieval.hybrid_retriever import fuse_rrf, fuse_weighted, HybridRetriever
 
-fusion = FusionRanker(strategy="rrf")  # أو "weighted"
-ranked = fusion.rank(
-    [],
-    result_lists={"bm25": bm25_results, "embedding": embedding_results}
+fused = fuse_rrf(
+    {"bm25": bm25_results, "embedding": embedding_results},
+    model_name="hybrid",
 )
 ```
-الدوال `fuse_weighted()` و `fuse_rrf()` لا تزال `NotImplementedError`.
+
+`FusionRanker` في `ranking/fusion_ranker.py` shim مُهمَل للتوافق مع الاستيرادات القديمة فقط.
 
 ---
 
@@ -465,8 +473,8 @@ def search(self, query_text: str, top_k: int = 10, **kwargs) -> list[SearchResul
 في `HybridRetriever.search()`:
 ```python
 def search(self, query_text: str, top_k: int = 10, **kwargs) -> list[SearchResult]:
-    # ادمج نتائج BM25 مع نتائج التضمينات
-    # استخدم FusionRanker من ranking/fusion_ranker.py
+    # ادمج نتائج BM25 مع نتائج التضمينات عبر fuse_rrf / fuse_weighted
+    # (انظر retrieval/hybrid_retriever.py — المالك الرسمي للدمج)
 ```
 
 **العقد الواجب الالتزام به:**
@@ -535,50 +543,41 @@ engine.register("tfidf", TfidfRetriever())  # هكذا يُسجَّل النمو
 
 ## 11) جدول الحالة الحالية
 
-| المكون | الملف / المسار | الحالة | المسؤول | ملاحظات |
-|---|---|---|---|---|
-| عقود البيانات | `utils/schemas.py` | ✅ مكتمل | محمد | مجمدة — لا تُعدَّل |
-| التحقق من العقود | `utils/contract_validation.py` | ✅ مكتمل | محمد | يتحقق تلقائياً عند `python main.py` |
-| الإعدادات المركزية | `config.py` | ✅ مكتمل | محمد | يشمل المسارات والمعاملات |
-| محرك البحث | `search_engine/` | ✅ مكتمل | محمد | راوتر فقط — لا خوارزميات |
-| خط الأنابيب | `pipeline/` | ✅ مكتمل | محمد | يعمل بـ Stubs حالياً |
-| خدمة الترتيب | `ranking/` | ✅ مكتمل | محمد | ScoreRanker يعمل، Fusion معلق |
-| خدمة التقييم | `evaluation/` | ✅ مكتمل | محمد | P@K, Recall, MAP, nDCG تعمل |
-| تحميل البيانات | `dataset/loader.py` | ⚠️ جزئي | محمد | `load_documents/queries/qrels` معلقة |
-| المعالجة المسبقة | `preprocessing/` | ⏳ Stub | ريما | الواجهة جاهزة |
-| فهرس TF-IDF | `indexing/tfidf_index.py` | ⏳ Stub | يزن | يرث من `BaseIndexer` |
-| فهرس BM25 | `indexing/bm25_index.py` | ⏳ Stub | يحيى | يرث من `BaseIndexer` |
-| مسترجع TF-IDF | `retrieval/tfidf_retriever.py` | ⏳ Stub | يزن | يرث من `BaseRetriever` |
-| مسترجع BM25 | `retrieval/bm25_retriever.py` | ⏳ Stub | يحيى | يرث من `BaseRetriever` |
-| مسترجع Embeddings | `retrieval/embedding_retriever.py` | ⏳ Stub | يحيى | يرث من `BaseRetriever` |
-| مسترجع Hybrid | `retrieval/hybrid_retriever.py` | ⏳ Stub | يحيى | يرث من `BaseRetriever` |
-| تحسين الاستعلام | `query_refinement/` | ⏳ Stub | — | `PassthroughQueryRefiner` يعمل |
-| واجهة المستخدم | `ui/app.py` | ⏳ Stub | يزن | Streamlit / Flask |
-| RAG | `extra_features/rag/` | ⏳ Stub | أحمد | مستقل عن النظام |
-| دمج Fusion | `ranking/fusion_ranker.py` | ⏳ Stub جزئي | يحيى | `fuse_weighted`, `fuse_rrf` معلقتان |
-| نقطة الدخول | `main.py` | ✅ مكتمل | محمد | يعمل بـ Stubs |
+> محدّث ليطابق الكود — راجع [`ARCHITECTURE.md`](ARCHITECTURE.md) للتفاصيل.
 
-**رموز الحالة:**
-- ✅ مكتمل ويعمل
-- ⚠️ جزئي (بعض الدوال تعمل وبعضها معلق)
-- ⏳ Stub (الهيكل والواجهة جاهزان — التنفيذ الفعلي معلق)
+| المكون | الملف / المسار | الحالة | ملاحظات |
+|---|---|---|---|
+| عقود البيانات | `utils/schemas.py` | ✅ مكتمل | مجمدة |
+| التحقق من العقود | `utils/contract_validation.py` | ✅ مكتمل | stub mode |
+| الإعدادات | `config.py` | ✅ مكتمل | مسارات فهارس + نتائج |
+| Runtime | `runtime/` | ✅ مكتمل | **مالك الإنتاج** |
+| محرك البحث | `search_engine/` | ✅ مكتمل | راوتر فقط |
+| المعالجة المسبقة | `preprocessing/` | ✅ مكتمل | ملفات شخصية |
+| فهارس + cache | `indexing/` | ✅ مكتمل | save/load + `retriever_cache` |
+| مسترجعات (4) | `retrieval/` | ✅ مكتمل | Hybrid يملك الدمج |
+| تحسين الاستعلام | `query_refinement/` | ✅ مرحلة 1؛ 2–4 اختيارية | PRF عبر `prf_orchestration` |
+| الترتيب | `ranking/` | ✅ مكتمل | FusionRanker shim |
+| التقييم | `evaluation/` | ✅ مكتمل | + تصدير evaluation mode |
+| تحميل البيانات | `dataset/loader.py` | ✅ مكتمل | ir_datasets |
+| Pipeline | `pipeline/` | ✅ stub + PRF | ليس مسار integrated |
+| Benchmark | `benchmark/` | ✅ مكتمل | artifacts → `results/metrics/` |
+| Ablation | `benchmark/ablation_*` | ✅ مكتمل | 5 شروط |
+| Error analysis | `analysis/` | ✅ مكتمل | per-query |
+| UI | `ui/` | ✅ مستقل | يفوّض إلى runtime |
+| RAG | `extra_features/rag/` | ⏳ stub | NotImplementedError |
+| main.py | `main.py` | ✅ مكتمل | لا منطق IR مباشر |
 
 ---
 
-## 12) الخطوات التالية بالترتيب
+## 12) أولويات متبقية (وليست بناءً أساسياً)
 
-| الأولوية | الخطوة | المسؤول | الاعتماديات |
-|---|---|---|---|
-| 1 | تنفيذ `TextPreprocessor.preprocess()` | ريما | لا اعتماديات — مستقل |
-| 2 | تنفيذ `load_documents()` و `load_queries()` و `load_qrels()` | محمد | `ir_datasets` مثبت |
-| 3 | تنفيذ `TfidfIndex.build()` + `TfidfRetriever.search()` | يزن | يعتمد على المعالجة المسبقة |
-| 4 | تنفيذ `BM25Index.build()` + `BM25Retriever.search()` | يحيى | يعتمد على المعالجة المسبقة |
-| 5 | تنفيذ `EmbeddingRetriever.search()` | يحيى | يحتاج Sentence Transformers |
-| 6 | تنفيذ `HybridRetriever.search()` + `FusionRanker` | يحيى | يعتمد على BM25 + Embeddings |
-| 7 | بناء واجهة المستخدم | يزن | يحتاج نموذجاً واحداً على الأقل |
-| 8 | تنفيذ `RAGService` | أحمد | مستقل — يمكن البدء الآن |
-| 9 | التكامل النهائي وتشغيل التجارب | محمد | يعتمد على كل ما سبق |
-| 10 | مقارنة النماذج وتوليد التقارير | محمد | `EvaluationService` جاهز |
+| الأولوية | الخطوة | ملاحظة |
+|---|---|---|
+| 1 | إصلاح `download_dataset()` | `download_dataset.py` معطوب |
+| 2 | تنفيذ `RAGService` | ميزة إضافية |
+| 3 | تفعيل/توثيق refinement 2–4 للإنتاج | موجود في الكود |
+| 4 | ربط benchmark بـ index cache (`dataset_name`) | تحسين أداء |
+| 5 | دمج UI اختياري في `main.py` | UI يعمل مستقلاً اليوم |
 
 ---
 
@@ -615,5 +614,5 @@ Pipeline completed successfully.
 
 ---
 
-> **هذا التقرير مُستخرج من الكود الفعلي. أي تناقض بينه وبين الكود → الكود هو المرجع.**
-> للمزيد من التفاصيل راجع: [`TEAM_HANDOFF.md`](TEAM_HANDOFF.md) و [`PROJECT_SPEC.md`](PROJECT_SPEC.md)
+> **هذا التقرير مُحدَّث ليطابق الكود.** عند التعارض → الكود و [`ARCHITECTURE.md`](ARCHITECTURE.md) هما المرجع.  
+> للتفاصيل: [`ARCHITECTURE.md`](ARCHITECTURE.md) · [`PROJECT_BUILD_STATUS.md`](PROJECT_BUILD_STATUS.md) · [`TEAM_HANDOFF.md`](TEAM_HANDOFF.md) · [`PROJECT_SPEC.md`](PROJECT_SPEC.md)

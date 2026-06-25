@@ -106,7 +106,9 @@ function populateModels() {
     card.addEventListener('click', () => selectModel(model.id));
     grid.appendChild(card);
   });
+  toggleBm25Card(usesBm25Params(state.selectedModel));
   toggleHybridCard(usesHybridParams(state.selectedModel));
+  syncPrfAvailability(state.selectedModel);
   if (state.config?.hybrid_options?.defaults) {
     const d = state.config.hybrid_options.defaults;
     setHybridMode(d.mode || 'parallel');
@@ -134,6 +136,25 @@ function getHybridMode() {
 function getHybridFusion() {
   const active = $('#hybridFusionControl .segment.active');
   return active?.dataset.fusion || 'rrf';
+}
+
+function usesPrfModel(modelId) {
+  const supported = state.config?.prf_supported_models || ['tfidf', 'bm25'];
+  return supported.includes(modelId);
+}
+
+function syncPrfAvailability(modelId) {
+  const row = $('#optPrfRow');
+  const hint = $('#prfHint');
+  const enabled = usesPrfModel(modelId);
+  if (row) row.style.opacity = enabled ? '1' : '0.45';
+  if ($('#optPrf')) $('#optPrf').disabled = !enabled;
+  if (hint) {
+    hint.textContent = enabled
+      ? 'PRF runs a two-pass retrieve-expand-search flow (TF-IDF / BM25).'
+      : 'PRF is available for TF-IDF and BM25 models only.';
+  }
+  if (!enabled) $('#optPrf').checked = false;
 }
 
 function toggleHybridCard(showCard) {
@@ -188,6 +209,7 @@ function selectModel(modelId) {
   $('#navModel').textContent = formatModelLabel(modelId);
   toggleBm25Card(usesBm25Params(modelId));
   toggleHybridCard(usesHybridParams(modelId));
+  syncPrfAvailability(modelId);
   markIndexStale('Model changed — rebuild index to apply');
 }
 
@@ -288,7 +310,7 @@ function bindEvents() {
     });
   });
 
-  ['optSpell', 'optSynonym', 'optReformulation'].forEach((id) => {
+  ['optSpell', 'optSynonym', 'optReformulation', 'optPrf'].forEach((id) => {
     $(`#${id}`)?.addEventListener('change', () => {
       if (state.searchMode === 'enhanced' && $('#searchInput').value.trim()) {
         debouncedPreview();
@@ -338,8 +360,8 @@ function getRefinementOptions() {
   return {
     spell_correction: $('#optSpell').checked,
     synonym_expansion: $('#optSynonym').checked,
-    query_suggestions: $('#optSuggestions').checked,
     query_reformulation: $('#optReformulation').checked,
+    enable_prf: $('#optPrf').checked && usesPrfModel(state.selectedModel),
   };
 }
 
@@ -442,6 +464,7 @@ function selectModelCard(modelId) {
   });
   toggleBm25Card(usesBm25Params(modelId));
   toggleHybridCard(usesHybridParams(modelId));
+  syncPrfAvailability(modelId);
 }
 
 function currentIndexSettings() {

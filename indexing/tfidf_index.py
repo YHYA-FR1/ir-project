@@ -12,6 +12,11 @@ from indexing.base_index import BaseIndexer
 from utils.schemas import Document, Tokens
 
 
+def _identity_token_analyzer(tokens: list[str]) -> list[str]:
+    """Pass-through analyzer for pre-tokenized TF-IDF input."""
+    return tokens
+
+
 class TfidfIndex(BaseIndexer):
     """TF-IDF index backed by scikit-learn sparse vectors."""
 
@@ -42,7 +47,7 @@ class TfidfIndex(BaseIndexer):
                 postings[doc_id] = freq
 
         self._vectorizer = TfidfVectorizer(
-            analyzer=lambda tokens: tokens,
+            analyzer=_identity_token_analyzer,
             lowercase=False,
             token_pattern=None,
             norm="l2",

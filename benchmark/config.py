@@ -27,6 +27,7 @@ class BenchmarkConfig:
         default_factory=lambda: list(DEFAULT_CONDITIONS)
     )
     enable_extra_features: bool = True
+    enable_prf: bool = False
     output_dir: Path = field(default_factory=lambda: config.METRICS_DIR)
     seed: int | None = 42
     verbose: bool = True

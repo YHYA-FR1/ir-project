@@ -6,7 +6,7 @@ from evaluation.map import average_precision
 from evaluation.ndcg import ndcg_at_k
 from evaluation.precision import precision_at_k
 from evaluation.recall import recall_at_k
-from evaluation.report import EvaluationReport, QueryMetrics
+from evaluation.report import EvaluationReport, QueryMetrics, RuntimeEvaluationArtifact
 
 __all__ = [
     "BaseEvaluator",
@@ -14,6 +14,7 @@ __all__ = [
     "EvaluationService",
     "Evaluator",
     "QueryMetrics",
+    "RuntimeEvaluationArtifact",
     "average_precision",
     "create_evaluation_service",
     "ndcg_at_k",

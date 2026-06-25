@@ -1,60 +1,215 @@
 {
-  "report_date": "2026-06-19",
+  "report_date": "2026-06-24",
   "source_of_truth": "codebase",
+  "verification": {
+    "stub_mode_run": "passed",
+    "stub_mode_date": "2026-06-24",
+    "pytest_available": false
+  },
   "overall": {
-    "architecture_complete_pct_estimate": "~85%",
-    "ir_functionality_complete_pct_estimate": "~70%",
-    "summary_ar": "الهيكل المعماري والتكامل التشغيلي متقدمان؛ خوارزميات الاسترجاع الأربع مُنفَّذة فعلياً مع تنسيق معالجة مسبقة صريح ومتناظر؛ واجهة المستخدم وRAG وثبات نتائج التقييم لا تزال ناقصة."
+    "architecture_complete_pct_estimate": "~90%",
+    "ir_functionality_complete_pct_estimate": "~75%",
+    "ux_and_extras_complete_pct_estimate": "~55%",
+    "summary_ar": "البنية المعمارية والتكامل متقدمان جداً؛ الاسترجاع الأربع مُنفَّذ فعلياً؛ تحسين الاستعلام المرحلة 1 افتراضي والمراحل 2–4 اختيارية؛ UI وbenchmark/ablation موجودان كمداخل مستقلة؛ RAG وdownload_dataset لا يزالان ناقصين."
   },
   "fully_built": [
-    "shared_contracts",
-    "search_engine_router",
-    "ranking_service_score_ranker",
-    "evaluation_service",
-    "pipeline_orchestration",
-    "runtime_engine",
-    "main_entry_point",
-    "configuration",
-    "contract_validation",
-    "dataset_loader",
-    "query_refinement",
-    "tfidf_index",
-    "bm25_index",
-    "tfidf_retriever",
-    "bm25_retriever",
-    "embedding_retriever",
-    "hybrid_retriever",
-    "stub_retriever",
-    "integration_check_utility",
-    "preprocessing_orchestration"
+    {
+      "id": "shared_contracts",
+      "evidence": "utils/schemas.py — Document, Query, SearchResult, Qrels, RunResults"
+    },
+    {
+      "id": "dataset_loader",
+      "evidence": "dataset/loader.py — load_documents, load_queries, load_qrels, iter_*"
+    },
+    {
+      "id": "preprocessing",
+      "evidence": "preprocessing/preprocessing_manager.py — lexical_full, embedding_light, stub_placeholder"
+    },
+    {
+      "id": "search_engine_router",
+      "evidence": "search_engine/search_service.py — SearchEngine"
+    },
+    {
+      "id": "tfidf_index_and_retriever",
+      "evidence": "indexing/tfidf_index.py, retrieval/tfidf_retriever.py"
+    },
+    {
+      "id": "bm25_index_and_retriever",
+      "evidence": "indexing/bm25_index.py, retrieval/bm25_retriever.py"
+    },
+    {
+      "id": "embedding_retriever",
+      "evidence": "retrieval/embedding_retriever.py"
+    },
+    {
+      "id": "hybrid_retriever",
+      "evidence": "retrieval/hybrid_retriever.py — fuse_rrf, fuse_weighted, parallel/serial"
+    },
+    {
+      "id": "stub_retriever",
+      "evidence": "retrieval/stub_retriever.py"
+    },
+    {
+      "id": "ranking_service",
+      "evidence": "ranking/score_ranker.py, ranking/ranking_service.py"
+    },
+    {
+      "id": "evaluation_service",
+      "evidence": "evaluation/evaluation_service.py — precision, recall, MAP, nDCG"
+    },
+    {
+      "id": "pipeline",
+      "evidence": "pipeline/search_pipeline.py, pipeline/prf_orchestration.py"
+    },
+    {
+      "id": "runtime",
+      "evidence": "runtime/engine_runtime.py, runtime/runtime_mode.py"
+    },
+    {
+      "id": "main_entry_point",
+      "evidence": "main.py — stub/integrated/evaluation/benchmark/ablation/error-analysis"
+    },
+    {
+      "id": "configuration",
+      "evidence": "config.py"
+    },
+    {
+      "id": "contract_validation",
+      "evidence": "utils/contract_validation.py — validate_all_contracts"
+    },
+    {
+      "id": "query_refinement_phase1",
+      "evidence": "query_refinement/rule_based.py, service.py — default enabled"
+    },
+    {
+      "id": "integration_check",
+      "evidence": "utils/integration_check.py"
+    },
+    {
+      "id": "benchmark_runner",
+      "evidence": "benchmark/runner.py, comparison.py — writes METRICS_DIR artifacts"
+    },
+    {
+      "id": "ablation_study",
+      "evidence": "benchmark/ablation_runner.py — 5 conditions, artifact export"
+    },
+    {
+      "id": "error_analysis",
+      "evidence": "analysis/runner.py, diagnostics_report.py"
+    },
+    {
+      "id": "run_tfidf_search_cli",
+      "evidence": "run_tfidf_search.py — uses PreprocessingManager + real retriever"
+    }
   ],
   "partially_built": [
-      "component": "fusion_ranker",
-      "reason": "ranking/fusion_ranker.py methods raise NotImplementedError; fusion lives in hybrid_retriever instead"
+    {
+      "id": "query_refinement_advanced",
+      "status": "implemented_but_disabled_by_default",
+      "evidence": "query_refinement/wordnet_expander.py, embedding_expander.py, prf_expander.py",
+      "config_default": "enable_wordnet/expansion/prf all False in config.QUERY_REFINEMENT",
+      "safe_in_production": "phase1_only"
     },
     {
-      "component": "index_persistence",
-      "reason": "TfidfIndex/BM25Index save/load exist but runtime rebuilds indexes every run"
+      "id": "ui",
+      "status": "standalone_not_in_main",
+      "evidence": "ui/api.py, ui/services.py, ui/app.py, ui/static/",
+      "missing": "not wired to main.py; pipeline prints UI reserved; no PRF in UI; FastAPI lacks batch eval"
     },
     {
-      "component": "tests",
-      "reason": "BM25/hybrid/integration tests exist; no TF-IDF/evaluation/dataset tests; BM25 tests need rank_bm25"
+      "id": "fusion_ranker",
+      "status": "deprecated_shim",
+      "evidence": "ranking/fusion_ranker.py delegates to retrieval/hybrid_retriever.fuse_rrf/fuse_weighted",
+      "canonical_owner": "retrieval/hybrid_retriever.py"
     },
     {
-      "component": "evaluation_artifacts",
-      "reason": "config RESULTS_DIR paths defined; no code writes metrics or runs to disk"
+      "id": "index_persistence",
+      "status": "api_only",
+      "evidence": "TfidfIndex/BM25Index save/load exist; EngineRuntime rebuilds each run"
     },
     {
-      "component": "download_dataset_entrypoint",
-      "reason": "download_dataset.py imports missing download_dataset() from loader"
+      "id": "runtime_evaluation_artifacts",
+      "status": "metrics_print_only",
+      "evidence": "EngineRuntime._run_real_pipeline returns dict; no file write"
+    },
+    {
+      "id": "tests",
+      "status": "partial_coverage",
+      "evidence": "tests/ — 7 files; no TF-IDF/eval/runtime/refinement tests; pytest missing locally"
+    },
+    {
+      "id": "benchmark_enhanced_condition",
+      "status": "rag_unavailable",
+      "evidence": "benchmark/enhancements.py — RAGEnhancementProvider returns False"
+    },
+    {
+      "id": "download_dataset_entrypoint",
+      "status": "broken",
+      "evidence": "download_dataset.py imports missing download_dataset() from loader.py"
     }
   ],
   "not_built": [
-    "ui",
-    "rag",
-    "embedding_index_layer",
-    "results_persistence_pipeline",
-    "benchmark_comparison_runner"
+    {
+      "id": "rag",
+      "evidence": "extra_features/rag/rag_service.py — all methods NotImplementedError"
+    },
+    {
+      "id": "embedding_index_layer",
+      "evidence": "no indexing/embedding_index.py; in-memory only in EmbeddingRetriever"
+    },
+    {
+      "id": "download_dataset_function",
+      "evidence": "grep: no def download_dataset in repository"
+    },
+    {
+      "id": "ui_main_pipeline_integration",
+      "evidence": "pipeline/search_pipeline.py line 123-124 UI reserved"
+    }
   ],
-  "biggest_risk": "PROJECT_STATUS_REPORT.md still describes several components as stubs; FusionRanker skeleton vs hybrid-internal fusion; evaluation artifacts not persisted to RESULTS_DIR."
+  "runtime_modes": {
+    "stub": {
+      "uses_stubs": true,
+      "retriever": "StubRetriever",
+      "preprocessing": "stub_placeholder",
+      "query_refinement": "real phase1",
+      "evaluation_qrels": "empty_intentionally",
+      "verified": true
+    },
+    "integrated": {
+      "uses_stubs": false,
+      "doc_limit_default": 1000,
+      "query_limit_default": 20,
+      "retrievers": "real",
+      "query_refinement_default": "phase1_only",
+      "writes_artifacts": false
+    },
+    "evaluation": {
+      "uses_stubs": false,
+      "doc_limit_default": 5000,
+      "query_limit_default": 100,
+      "same_pipeline_as_integrated": true,
+      "writes_artifacts": false
+    }
+  },
+  "main_py_usage": {
+    "default_path": "EngineRuntime",
+    "benchmark": "benchmark.runner.run_benchmark",
+    "ablation": "benchmark.ablation_runner.run_ablation_study",
+    "error_analysis": "analysis.runner.run_error_analysis"
+  },
+  "doc_code_conflicts": [
+    "PROJECT_STATUS_REPORT.md describes loaders/retrievers as stubs — code proves otherwise",
+    "pipeline stub trace says UI reserved — ui/ package is fully implemented standalone",
+    "benchmark enhanced condition implies extra features — RAG stub makes enhanced ≈ baseline"
+  ],
+  "biggest_risk": "Documentation and default config underrepresent what is built: advanced query refinement and UI exist but are off/unwired; PROJECT_STATUS_REPORT.md still misleads; download_dataset is broken.",
+  "next_priorities": [
+    "Fix download_dataset() in dataset/loader.py",
+    "Update PROJECT_STATUS_REPORT.md to match code",
+    "Persist runtime evaluation results to RESULTS_DIR",
+    "Wire index save/load into EngineRuntime",
+    "Expand test coverage and ensure pytest in requirements",
+    "Integrate or document UI entry points vs main.py",
+    "Implement RAGService when required by plan"
+  ]
 }

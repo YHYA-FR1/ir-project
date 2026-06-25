@@ -26,7 +26,13 @@ from query_refinement.query_refiner import create_query_refiner
 from ranking.ranking_service import RankingService
 from ranking.score_ranker import ScoreRanker
 from retrieval.stub_retriever import StubRetriever
-from runtime.engine_runtime import build_retriever
+from runtime.engine_runtime import build_retriever, execute_query_search
+from runtime.prf_mode import (
+    apply_prf_support_to_config,
+    build_prf_context_for_model,
+    format_prf_skip_note,
+    refinement_config_with_prf,
+)
 from search_engine.search_service import SearchEngine
 from utils.schemas import Document, Qrels, Query, RunResults
 
@@ -70,20 +76,27 @@ def _validate_metrics(metrics: dict[str, float]) -> bool:
 
 
 def _resolve_notes(condition: BenchmarkCondition, cfg: BenchmarkConfig) -> str:
+    parts: list[str] = []
+    if cfg.enable_prf:
+        parts.append("PRF enabled via benchmark config")
     if condition == "baseline":
-        return "core pipeline (no extra features)"
+        parts.append("core pipeline (no extra features)")
+        return "; ".join(parts) if parts else "core pipeline (no extra features)"
 
     if not cfg.enable_extra_features:
-        return "enhanced requested but extra features disabled in config"
+        parts.append("enhanced requested but extra features disabled in config")
+        return "; ".join(parts)
 
     available = get_available_enhancements()
     if not available:
         names = [p.name for p in get_registered_providers()]
-        return (
+        parts.append(
             f"enhancement unavailable ({', '.join(names)} not implemented); "
             "metrics match baseline pipeline"
         )
-    return f"enhanced via: {', '.join(p.name for p in available)}"
+        return "; ".join(parts)
+    parts.append(f"enhanced via: {', '.join(p.name for p in available)}")
+    return "; ".join(parts)
 
 
 def _prepare_query(
@@ -122,6 +135,8 @@ class BenchmarkRunner:
         )
         self._log(f"Models   : {', '.join(cfg.models)}")
         self._log(f"Conditions: {', '.join(cfg.conditions)}")
+        if cfg.enable_prf:
+            self._log("PRF       : enabled (benchmark config)")
         self._log("")
 
         documents, queries, qrels = self._load_shared_corpus()
@@ -231,15 +246,60 @@ class BenchmarkRunner:
         run_results: RunResults = {}
         failed = 0
 
+        use_prf_path = cfg.enable_prf
+        prf_state = None
+        prf_context = None
+        query_refiner = None
+        ranker = self._ranker
+
+        if use_prf_path:
+            refinement_config = refinement_config_with_prf(True, top_k=cfg.top_k)
+            refinement_config, prf_state = apply_prf_support_to_config(
+                refinement_config, model, preprocessing
+            )
+            skip_note = format_prf_skip_note(prf_state)
+            if skip_note:
+                notes = f"{notes}; {skip_note}" if notes else skip_note
+                self._log(f"   WARNING: {skip_note}")
+            query_refiner = create_query_refiner(refinement_config)
+            if prf_state.pipeline_active:
+                doc_map = {doc.doc_id: doc for doc in documents}
+                prf_context = build_prf_context_for_model(
+                    model_name=model,
+                    retriever=retriever,
+                    documents=doc_map,
+                    preprocessing=preprocessing,
+                )
+
         for query in queries:
             try:
-                search_query = _prepare_query(query, condition, cfg)
-                results = engine.search(
-                    search_query.text,
-                    model=model,
-                    top_k=cfg.top_k,
-                )
-                run_results[query.query_id] = self._ranker.rank(results)
+                current = query
+                if condition == "enhanced" and cfg.enable_extra_features:
+                    providers = get_available_enhancements()
+                    if providers:
+                        current = apply_enhancements(current, providers)
+
+                if use_prf_path and query_refiner is not None:
+                    ranked = execute_query_search(
+                        current,
+                        model=model,
+                        top_k=cfg.top_k,
+                        engine=engine,
+                        query_refiner=query_refiner,
+                        ranker=ranker,
+                        retriever=retriever,
+                        prf_context=prf_context,
+                        prf_state=prf_state,
+                    )
+                    run_results[query.query_id] = ranked
+                else:
+                    search_query = _prepare_query(current, condition, cfg)
+                    results = engine.search(
+                        search_query.text,
+                        model=model,
+                        top_k=cfg.top_k,
+                    )
+                    run_results[query.query_id] = ranker.rank(results)
             except Exception:
                 failed += 1
 

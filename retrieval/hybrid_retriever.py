@@ -1,5 +1,8 @@
 """Hybrid retriever combining BM25 and embedding retrieval.
 
+Canonical owner for parallel-mode result fusion (``fuse_rrf``, ``fuse_weighted``).
+``ranking.fusion_ranker.FusionRanker`` is a deprecated shim that delegates here.
+
 See ``retrieval/HYBRID_RETRIEVAL.md`` for mode selection, fusion strategies,
 and UI integration notes.
 """
@@ -188,7 +191,6 @@ class HybridRetriever(BaseRetriever):
         mode: str = DEFAULT_MODE,
         fusion_strategy: str = DEFAULT_FUSION_STRATEGY,
         candidate_factor: int = 3,
-        fusion_ranker: Any | None = None,
     ) -> None:
         self._validate_mode(mode)
         self._validate_fusion_strategy(fusion_strategy)
@@ -198,7 +200,6 @@ class HybridRetriever(BaseRetriever):
         self._mode = mode
         self._fusion_strategy = fusion_strategy
         self._candidate_factor = max(candidate_factor, 1)
-        self._fusion_ranker = fusion_ranker
 
     @classmethod
     def from_config(
@@ -206,7 +207,6 @@ class HybridRetriever(BaseRetriever):
         bm25_retriever: BM25Retriever,
         embedding_retriever: EmbeddingRetriever,
         config_bundle: HybridConfig,
-        fusion_ranker: Any | None = None,
     ) -> HybridRetriever:
         """Build a retriever from a ``HybridConfig`` and injected sub-retrievers."""
         return cls(
@@ -215,7 +215,6 @@ class HybridRetriever(BaseRetriever):
             mode=config_bundle.mode,
             fusion_strategy=config_bundle.fusion_strategy,
             candidate_factor=config_bundle.candidate_factor,
-            fusion_ranker=fusion_ranker,
         )
 
     @property
@@ -336,9 +335,6 @@ class HybridRetriever(BaseRetriever):
         result_lists: dict[str, list[SearchResult]],
         **kwargs: Any,
     ) -> list[SearchResult]:
-        if self._fusion_ranker is not None:
-            return self._fusion_ranker.fuse(result_lists, **kwargs)
-
         strategy = kwargs.get("fusion_strategy", self._fusion_strategy)
         self._validate_fusion_strategy(strategy)
         if strategy == "rrf":

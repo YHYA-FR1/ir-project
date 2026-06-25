@@ -9,17 +9,17 @@ from typing import Any
 
 import config
 from dataset.loader import DatasetLoadError, load_documents, load_queries
-from preprocessing.preprocessing_manager import (
-    PreprocessingManager,
-    create_preprocessing_manager,
-)
-from query_refinement.query_refiner import QueryRefinerService, RefinementConfig, create_query_refiner
-from ranking.ranking_service import RankingService
-from ranking.score_ranker import ScoreRanker
 from retrieval.stub_retriever import StubRetriever
-from runtime.engine_runtime import _build_retriever
-from search_engine.search_service import SearchEngine
-from utils.schemas import Document, Query, SearchResult
+from runtime.interactive_search import (
+    IndexedSession,
+    RefinementOptions,
+    build_indexed_session,
+    preview_refinement as runtime_preview_refinement,
+    run_interactive_search,
+    runtime_config_from_index_settings,
+)
+from runtime.runtime_mode import RuntimeConfig
+from utils.schemas import Document, SearchResult
 
 
 AVAILABLE_DATASETS: dict[str, dict[str, str]] = {
@@ -62,8 +62,6 @@ MODEL_CATALOG: dict[str, dict[str, str]] = {
     },
 }
 
-# Demo-only corpus: used ONLY when IndexRequest.use_stub=True (sidebar "Demo mode").
-# Real searches load documents from the dataset via dataset.loader.load_documents().
 STUB_DEMO_DOCUMENTS: list[Document] = [
     Document(
         doc_id="stub_doc_1",
@@ -96,16 +94,6 @@ STUB_DEMO_DOCUMENTS: list[Document] = [
         ),
     ),
 ]
-
-
-@dataclass
-class RefinementOptions:
-    """UI-controlled query refinement toggles."""
-
-    spell_correction: bool = True
-    synonym_expansion: bool = False
-    query_suggestions: bool = False
-    query_reformulation: bool = True
 
 
 @dataclass
@@ -148,31 +136,39 @@ class IndexedState:
 
 
 class IRWebService:
-    """In-memory session that wires UI requests to IR backend components."""
+    """In-memory session that wires UI requests to the runtime layer."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._documents: list[Document] = []
-        self._doc_map: dict[str, Document] = {}
-        self._engine: SearchEngine | None = None
-        self._active_model: str = config.MODEL_NAMES["tfidf"]
+        self._session: IndexedSession | None = None
+        self._stub_engine_model: str | None = None
+        self._stub_documents: list[Document] = []
+        self._stub_doc_map: dict[str, Document] = {}
+        self._engine_holder: Any = None
         self._state: IndexedState | None = None
-        self._ranker = RankingService(ranker=ScoreRanker())
+        self._runtime_cfg: RuntimeConfig | None = None
 
     def _resolve_document(self, doc_id: str) -> Document | None:
-        """Look up a document by id with normalized string matching."""
-        doc = self._doc_map.get(doc_id)
-        if doc is not None:
-            return doc
+        if self._session is not None:
+            doc = self._session.doc_map.get(doc_id)
+            if doc is not None:
+                return doc
+            documents = self._session.documents
+        else:
+            doc = self._stub_doc_map.get(doc_id)
+            if doc is not None:
+                return doc
+            documents = self._stub_documents
+
         normalized = str(doc_id)
-        for candidate in self._documents:
+        for candidate in documents:
             if str(candidate.doc_id) == normalized:
                 return candidate
         return None
 
     @property
     def is_indexed(self) -> bool:
-        return self._engine is not None
+        return self._session is not None or self._stub_engine_model is not None
 
     def get_status(self) -> dict[str, Any]:
         if not self.is_indexed or self._state is None:
@@ -221,14 +217,19 @@ class IRWebService:
     def build_index(self, request: IndexRequest) -> IndexedState:
         with self._lock:
             request = _normalize_index_request(request)
-            preprocessing = create_preprocessing_manager("integrated")
+            model_key = _resolve_model_key(request.model)
+            engine_model = _engine_model_name(model_key)
 
             if request.use_stub:
-                model_key = _resolve_model_key(request.model)
-                engine_model = _engine_model_name(model_key)
                 retriever = StubRetriever(model_name=engine_model)
-                self._documents = list(STUB_DEMO_DOCUMENTS)
-                self._doc_map = {doc.doc_id: doc for doc in self._documents}
+                from search_engine.search_service import SearchEngine
+
+                self._session = None
+                self._stub_engine_model = engine_model
+                self._runtime_cfg = None
+                documents = list(STUB_DEMO_DOCUMENTS)
+                self._stub_documents = documents
+                self._stub_doc_map = {doc.doc_id: doc for doc in documents}
                 profile = "stub_placeholder"
                 hybrid_mode = request.hybrid_mode if model_key == "hybrid" else None
                 hybrid_fusion = request.fusion_strategy if model_key == "hybrid" else None
@@ -238,6 +239,7 @@ class IRWebService:
                 rrf_k = request.rrf_k if model_key == "hybrid" else None
                 bm25_k1 = request.bm25_k1 if model_key in ("bm25", "hybrid") else None
                 bm25_b = request.bm25_b if model_key in ("bm25", "hybrid") else None
+                self._engine_holder = SearchEngine(retrievers={engine_model: retriever})
             else:
                 documents = load_documents(
                     dataset_name=request.dataset,
@@ -246,26 +248,39 @@ class IRWebService:
                 if not documents:
                     raise DatasetLoadError("No documents returned from the dataset loader.")
 
-                retriever, profile, hybrid_mode, hybrid_fusion, hybrid_candidate_factor, rrf_k, bm25_k1, bm25_b = (
-                    _build_retriever_for_ui(
-                        model_id=request.model,
-                        documents=documents,
-                        preprocessing=preprocessing,
-                        bm25_k1=request.bm25_k1,
-                        bm25_b=request.bm25_b,
-                        hybrid_mode=request.hybrid_mode,
-                        fusion_strategy=request.fusion_strategy,
-                        hybrid_candidate_factor=request.hybrid_candidate_factor,
-                        rrf_k=request.rrf_k,
-                    )
+                runtime_cfg = runtime_config_from_index_settings(
+                    dataset=request.dataset,
+                    model=engine_model,
+                    doc_limit=request.doc_limit,
+                    bm25_k1=request.bm25_k1,
+                    bm25_b=request.bm25_b,
+                    hybrid_mode=request.hybrid_mode,
+                    fusion_strategy=request.fusion_strategy,
+                    hybrid_candidate_factor=request.hybrid_candidate_factor,
+                    rrf_k=request.rrf_k,
                 )
-                self._documents = documents
-                self._doc_map = {doc.doc_id: doc for doc in documents}
-
-            model_key = _resolve_model_key(request.model)
-            engine_model = _engine_model_name(model_key)
-            self._engine = SearchEngine(retrievers={engine_model: retriever})
-            self._active_model = engine_model
+                session = build_indexed_session(runtime_cfg, documents)
+                self._session = session
+                self._stub_engine_model = None
+                self._stub_documents = []
+                self._stub_doc_map = {}
+                self._runtime_cfg = runtime_cfg
+                self._engine_holder = session.engine
+                profile = session.preprocessing_profile
+                hybrid_mode = runtime_cfg.hybrid_mode if model_key == "hybrid" else None
+                hybrid_fusion = (
+                    runtime_cfg.hybrid_fusion if model_key == "hybrid" else None
+                )
+                hybrid_candidate_factor = (
+                    runtime_cfg.hybrid_candidate_factor
+                    if model_key == "hybrid"
+                    else None
+                )
+                rrf_k = runtime_cfg.hybrid_rrf_k if model_key == "hybrid" else None
+                bm25_k1 = (
+                    runtime_cfg.bm25_k1 if model_key in ("bm25", "hybrid") else None
+                )
+                bm25_b = runtime_cfg.bm25_b if model_key in ("bm25", "hybrid") else None
 
             query_count = 0
             if not request.use_stub:
@@ -280,7 +295,7 @@ class IRWebService:
                 dataset=request.dataset,
                 model=request.model,
                 doc_limit=request.doc_limit,
-                doc_count=len(self._documents),
+                doc_count=len(documents),
                 query_count=query_count,
                 preprocessing_profile=profile,
                 use_stub=request.use_stub,
@@ -299,71 +314,46 @@ class IRWebService:
         search_mode: str,
         options: RefinementOptions,
     ) -> dict[str, Any]:
-        if search_mode != "enhanced" or not query.strip():
-            return {
-                "original": query,
-                "refined": query,
-                "changed": False,
-                "steps": [],
-            }
-
-        refiner = _create_refiner(options)
-        result = refiner.refine(Query(query_id="preview", text=query))
-        return {
-            "original": result.original.text,
-            "refined": result.query.text,
-            "changed": result.changed,
-            "steps": [
-                {"name": step.name, "before": step.before, "after": step.after}
-                for step in result.steps
-                if step.before != step.after
-            ],
-        }
+        return runtime_preview_refinement(query, search_mode, options)
 
     def search(self, request: SearchRequest) -> dict[str, Any]:
-        if self._engine is None:
+        if self._session is None and self._stub_engine_model is None:
             raise RuntimeError("Index not built. Build the index before searching.")
 
         original_query = request.query.strip()
         if not original_query:
             raise ValueError("Query text is required.")
 
-        refinement_payload: dict[str, Any] | None = None
-        search_query = original_query
-
-        if request.search_mode == "enhanced":
-            refiner = _create_refiner(request.refinement)
-            refinement = refiner.refine(Query(query_id="web_query", text=original_query))
-            search_query = refinement.query.text
-            refinement_payload = {
-                "original": refinement.original.text,
-                "refined": refinement.query.text,
-                "changed": refinement.changed,
-                "steps": [
-                    {"name": step.name, "before": step.before, "after": step.after}
-                    for step in refinement.steps
-                    if step.before != step.after
-                ],
-            }
-
-        raw_results = self._engine.search(
-            search_query,
-            model=self._active_model,
-            top_k=request.top_k,
-        )
-        ranked = self._ranker.rank(raw_results)
-        display_model = self._state.model if self._state else self._active_model
+        if self._session is not None:
+            ranked, meta = run_interactive_search(
+                self._session,
+                original_query,
+                top_k=request.top_k,
+                search_mode=request.search_mode,
+                refinement_options=request.refinement,
+            )
+            display_model = self._state.model if self._state else meta["model"]
+        else:
+            ranked, meta = _run_stub_search(
+                self._engine_holder,
+                self._stub_engine_model,
+                original_query,
+                request,
+            )
+            display_model = self._state.model if self._state else self._stub_engine_model
 
         payload: dict[str, Any] = {
-            "query": original_query,
-            "search_query": search_query,
-            "refinement": refinement_payload,
+            "query": meta["query"],
+            "search_query": meta["search_query"],
+            "refinement": meta["refinement"],
+            "search_mode": meta["search_mode"],
+            "enable_prf": meta.get("enable_prf", False),
             "total": len(ranked),
             "results": [
                 _serialize_result(
                     r,
                     self._resolve_document,
-                    search_query,
+                    meta["search_query"],
                     display_model=display_model,
                 )
                 for r in ranked
@@ -371,6 +361,7 @@ class IRWebService:
             "model": display_model,
             "use_stub": self._state.use_stub if self._state else False,
             "dataset": self._state.dataset if self._state else None,
+            "runtime_settings": meta.get("runtime_settings"),
         }
         if self._state and _resolve_model_key(self._state.model) == "hybrid":
             payload["hybrid"] = {
@@ -380,6 +371,55 @@ class IRWebService:
                 "rrf_k": self._state.rrf_k,
             }
         return payload
+
+
+def _run_stub_search(
+    engine: Any,
+    model_name: str,
+    original_query: str,
+    request: SearchRequest,
+) -> tuple[list[SearchResult], dict[str, Any]]:
+    """Demo stub path — uses ``StubRetriever`` only, not the runtime corpus builder."""
+    from ranking.ranking_service import RankingService
+    from ranking.score_ranker import ScoreRanker
+    from utils.schemas import Query
+
+    from runtime.interactive_search import refinement_config_for_search
+    from query_refinement.query_refiner import create_query_refiner
+
+    refinement_cfg = refinement_config_for_search(
+        request.search_mode,
+        request.refinement,
+    )
+    refiner = create_query_refiner(refinement_cfg)
+    search_query = original_query
+    refinement_payload = None
+
+    if request.search_mode == "enhanced":
+        refined = refiner.refine(Query(query_id="web_query", text=original_query))
+        search_query = refined.query.text
+        refinement_payload = {
+            "original": refined.original.text,
+            "refined": refined.query.text,
+            "changed": refined.changed,
+            "steps": [
+                {"name": step.name, "before": step.before, "after": step.after}
+                for step in refined.steps
+                if step.before != step.after
+            ],
+        }
+
+    raw_results = engine.search(search_query, model=model_name, top_k=request.top_k)
+    ranked = RankingService(ranker=ScoreRanker()).rank(raw_results)
+    meta = {
+        "query": original_query,
+        "search_query": search_query,
+        "refinement": refinement_payload,
+        "search_mode": request.search_mode,
+        "enable_prf": False,
+        "runtime_settings": None,
+    }
+    return ranked, meta
 
 
 def _normalize_index_request(request: IndexRequest) -> IndexRequest:
@@ -422,85 +462,6 @@ def _resolve_model_key(model_id: str) -> str:
 
 def _engine_model_name(model_key: str) -> str:
     return config.MODEL_NAMES.get(model_key, model_key)
-
-
-def _build_retriever_for_ui(
-    model_id: str,
-    documents: list[Document],
-    preprocessing: PreprocessingManager,
-    bm25_k1: float,
-    bm25_b: float,
-    hybrid_mode: str = config.HYBRID_PARAMS["mode"],
-    fusion_strategy: str = config.HYBRID_PARAMS["fusion_strategy"],
-    hybrid_candidate_factor: int = config.HYBRID_PARAMS["candidate_factor"],
-    rrf_k: int = config.HYBRID_PARAMS["rrf_k"],
-) -> tuple[Any, str, str | None, str | None, int | None, int | None, float | None, float | None]:
-    """Build retriever with UI-specific model variants."""
-    if model_id == "tfidf":
-        retriever = _build_retriever(config.MODEL_NAMES["tfidf"], documents, preprocessing)
-        return retriever, preprocessing.profile_label_for_model("tfidf"), None, None, None, None, None, None
-
-    if model_id == "bm25":
-        from retrieval.bm25_retriever import BM25Retriever
-
-        retriever = BM25Retriever(
-            documents,
-            text_profile=preprocessing.lexical,
-            k1=bm25_k1,
-            b=bm25_b,
-        )
-        return retriever, preprocessing.profile_label_for_model("bm25"), None, None, None, None, bm25_k1, bm25_b
-
-    if model_id == "embedding":
-        retriever = _build_retriever(config.MODEL_NAMES["embedding"], documents, preprocessing)
-        return retriever, preprocessing.profile_label_for_model("embedding"), None, None, None, None, None, None
-
-    if model_id == "hybrid":
-        from retrieval.bm25_retriever import BM25Retriever
-        from retrieval.embedding_retriever import EmbeddingRetriever
-        from retrieval.hybrid_retriever import HybridConfig, HybridRetriever
-
-        bundle = preprocessing.hybrid_bundle()
-        bm25 = BM25Retriever(
-            documents,
-            text_profile=bundle.lexical,
-            k1=bm25_k1,
-            b=bm25_b,
-        )
-        emb = EmbeddingRetriever(documents, text_profile=bundle.embedding)
-        hybrid_cfg = HybridConfig(
-            mode=hybrid_mode,
-            fusion_strategy=fusion_strategy,
-            candidate_factor=hybrid_candidate_factor,
-            rrf_k=rrf_k,
-        )
-        retriever = HybridRetriever.from_config(bm25, emb, hybrid_cfg)
-        profile = preprocessing.profile_label_for_model("hybrid")
-        return (
-            retriever,
-            profile,
-            hybrid_mode,
-            fusion_strategy,
-            hybrid_candidate_factor,
-            rrf_k,
-            bm25_k1,
-            bm25_b,
-        )
-
-    raise ValueError(f"Unknown model {model_id!r}")
-
-
-def _create_refiner(options: RefinementOptions) -> QueryRefinerService:
-    return create_query_refiner(
-        RefinementConfig(
-            enable_spell_correction=options.spell_correction,
-            enable_synonym_expansion=options.synonym_expansion,
-            synonym_source=config.QUERY_REFINEMENT.get("synonym_source", "static"),
-            enable_rewriting=options.query_reformulation,
-            max_expansions=config.QUERY_REFINEMENT.get("max_expansions", 2),
-            lowercase=config.QUERY_REFINEMENT.get("lowercase", True),
-        )
-    )
 
 
 def _serialize_result(
@@ -573,7 +534,6 @@ def _strip_html(text: str) -> str:
 
 def _score_to_percentage(score: float, model: str) -> int:
     if model == config.MODEL_NAMES.get("bm25"):
-        # BM25 scores are unbounded; compress for display.
         pct = min(100, int(100 * (1 - 1 / (1 + max(score, 0) / 5))))
     else:
         pct = min(100, max(0, int(round(score * 100))))
@@ -588,5 +548,4 @@ def _relevance_level(pct: int) -> str:
     return "low"
 
 
-# Module-level singleton for the web server process.
 ir_service = IRWebService()

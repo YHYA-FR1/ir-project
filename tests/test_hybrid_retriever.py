@@ -91,6 +91,29 @@ def test_fuse_weighted_helper() -> None:
     assert all(result.model == "hybrid" for result in fused)
 
 
+def test_fusion_ranker_shim_matches_canonical_helpers() -> None:
+    bm25_results = [
+        SearchResult(doc_id="a", score=3.0, rank=1, model="bm25"),
+        SearchResult(doc_id="b", score=2.0, rank=2, model="bm25"),
+    ]
+    embedding_results = [
+        SearchResult(doc_id="b", score=0.9, rank=1, model="embedding"),
+        SearchResult(doc_id="c", score=0.8, rank=2, model="embedding"),
+    ]
+    result_lists = {"bm25": bm25_results, "embedding": embedding_results}
+
+    from ranking.fusion_ranker import FusionRanker
+
+    assert FusionRanker(strategy="rrf").fuse_rrf(result_lists, model_name="hybrid") == fuse_rrf(
+        result_lists,
+        model_name="hybrid",
+    )
+    assert FusionRanker(strategy="weighted").fuse_weighted(
+        result_lists,
+        model_name="hybrid",
+    ) == fuse_weighted(result_lists, model_name="hybrid")
+
+
 def test_parallel_passes_contract_validation(mock_documents, fake_encoder) -> None:
     hybrid = _build_hybrid(mock_documents, fake_encoder)
     validate_retriever_contract(hybrid)

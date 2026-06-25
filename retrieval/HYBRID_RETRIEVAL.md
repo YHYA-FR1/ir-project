@@ -93,9 +93,12 @@ with a slower dense model on a smaller candidate set.
 
 ## 3. Fusion strategies (parallel mode only)
 
-Fusion logic lives in `hybrid_retriever.py` (`fuse_rrf`, `fuse_weighted`).
-It is **not** delegated to `ranking/fusion_ranker.py` unless an external
-`fusion_ranker` is explicitly injected.
+Fusion logic is owned exclusively by `hybrid_retriever.py` (`fuse_rrf`,
+`fuse_weighted`). `HybridRetriever._fuse()` calls those helpers directly.
+
+`ranking/fusion_ranker.py` (`FusionRanker`) is a **deprecated shim** that
+delegates to the same helpers for backward-compatible imports only. New code
+should not use `FusionRanker`.
 
 ### Reciprocal Rank Fusion (RRF) — default
 
@@ -193,7 +196,8 @@ All modes return `list[SearchResult]` with:
 
 | File | Role |
 |---|---|
-| `retrieval/hybrid_retriever.py` | Implementation |
+| `retrieval/hybrid_retriever.py` | Canonical fusion owner (`fuse_rrf`, `fuse_weighted`, `HybridRetriever`) |
+| `ranking/fusion_ranker.py` | Deprecated shim — delegates to `hybrid_retriever` |
 | `retrieval/bm25_retriever.py` | Sparse sub-retriever |
 | `retrieval/embedding_retriever.py` | Dense sub-retriever |
 | `tests/test_hybrid_retriever.py` | Core hybrid tests |

@@ -81,17 +81,23 @@
 
 ## طبقات البنية المعمارية (SOA)
 
+> **المرجع المعماري المحدّث (مطابق للكود):** [`ARCHITECTURE.md`](ARCHITECTURE.md) — يتضمن مخططات Mermaid وملكية كل طبقة.
+
 | الطبقة | المسار | الدور |
 |---|---|---|
 | Dataset Loader | `dataset/` | نقطة الوصول الوحيدة لتحميل البيانات |
-| Preprocessing | `preprocessing/` | تنظيف ومعالجة النصوص |
-| Indexing | `indexing/` | بناء وحفظ الفهارس (TF-IDF, BM25) |
+| Preprocessing | `preprocessing/` | تنظيف ومعالجة النصوص (ملفات شخصية حسب الوضع) |
+| Indexing | `indexing/` | بناء وحفظ الفهارس + طبقة التخزين المؤقت `index_cache.py` |
 | Retrieval | `retrieval/` | نماذج الاسترجاع (TF-IDF, BM25, Embeddings, Hybrid) |
-| Search Engine Core | `search_engine/` | تنسيق جميع نماذج الاسترجاع |
-| Query Refinement | `query_refinement/` | تصحيح إملائي، توسيع مرادفات، إعادة صياغة |
-| Evaluation | `evaluation/` | مقاييس التقييم (Precision, Recall, MAP, nDCG) |
-| Extra Features | `extra_features/rag/` | RAG (Retrieval-Augmented Generation) |
-| UI | `ui/` | واجهة المستخدم البسيطة |
-| Models / Results | `models/`, `results/` | حفظ النماذج ونتائج التقييم |
+| Search Engine Core | `search_engine/` | راوتر/سجل — لا خوارزميات استرجاع |
+| Query Refinement | `query_refinement/` | مراحل تحسين الاستعلام (1–4) + PRF عبر `pipeline/prf_orchestration.py` |
+| Ranking | `ranking/` | ترتيب بالدرجة؛ الدمج الهجين في `retrieval/hybrid_retriever.py` |
+| Evaluation | `evaluation/` | مقاييس + تصدير تقييم runtime |
+| Runtime | `runtime/` | **المالك التشغيلي** — `EngineRuntime`, `build_retriever` |
+| Benchmark / Ablation | `benchmark/` | مقارنة نماذج ودراسات ablation |
+| Analysis | `analysis/` | تحليل أخطاء per-query |
+| UI | `ui/` | مدخل مستقل — يفوّض إلى `runtime/interactive_search.py` |
+| Extra Features | `extra_features/rag/` | RAG (stub) |
+| Models / Results | `models/`, `results/` | فهارس مُخزَّنة ومخرجات تقييم |
 
-> للتفاصيل الكاملة عن العقود المجمدة وتوزيع الملكية، راجع [`TEAM_HANDOFF.md`](TEAM_HANDOFF.md).
+> للتفاصيل الكاملة عن العقود المجمدة وتوزيع الملكية، راجع [`TEAM_HANDOFF.md`](TEAM_HANDOFF.md) و [`ARCHITECTURE.md`](ARCHITECTURE.md).

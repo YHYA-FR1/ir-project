@@ -1,4 +1,8 @@
-"""Ranking services for retrieved results."""
+"""Ranking services for retrieved results.
+
+Hybrid result fusion is owned by ``retrieval.hybrid_retriever``; ``FusionRanker``
+is a deprecated compatibility shim only.
+"""
 
 from ranking.base_ranker import BaseRanker, Ranker
 from ranking.fusion_ranker import FusionRanker

@@ -7,6 +7,10 @@ python main.py --mode stub       # contract validation + stub demo
 python main.py --mode integrated # real retrievers, 1 000 docs, 20 queries
 python main.py --mode evaluation # real retrievers, 5 000 docs, 100 queries
 python main.py --mode integrated --model bm25 --doc-limit 500
+python main.py --mode evaluation --model tfidf --doc-limit full --query-limit full
+python main.py --mode evaluation --model bm25 --doc-limit full --query-limit full
+python main.py --compare-all
+python -m benchmark --scaling
 
 Switching --mode changes ALL system components simultaneously.
 No logic, no stubs, and no demos live here — see runtime/ for orchestration.
@@ -39,17 +43,15 @@ def _parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--doc-limit",
-        type=int,
         default=None,
-        metavar="N",
-        help="Override default document limit for the selected mode.",
+        metavar="N|full",
+        help="Document limit, or 'full' for entire corpus (~2.68M).",
     )
     parser.add_argument(
         "--query-limit",
-        type=int,
         default=None,
-        metavar="N",
-        help="Override default query limit for the selected mode.",
+        metavar="N|full",
+        help="Query limit, or 'full' for all test queries (3452).",
     )
     parser.add_argument(
         "--top-k",
@@ -59,22 +61,30 @@ def _parse_args() -> argparse.Namespace:
         help="Number of documents to retrieve per query.",
     )
     parser.add_argument(
+        "--enable-prf",
+        action="store_true",
+        help="Enable PRF query refinement (lexical models only; default off).",
+    )
+    parser.add_argument(
         "--benchmark",
         action="store_true",
         help="Run full model comparison benchmark (all models, baseline vs enhanced).",
     )
     parser.add_argument(
+        "--compare-all",
+        action="store_true",
+        help="Aggregate full-scale evaluation artifacts into a comparative report.",
+    )
+    parser.add_argument(
         "--benchmark-doc-limit",
-        type=int,
-        default=1000,
-        metavar="N",
+        default="1000",
+        metavar="N|full",
         help="Document limit when --benchmark is set.",
     )
     parser.add_argument(
         "--benchmark-query-limit",
-        type=int,
-        default=50,
-        metavar="N",
+        default="50",
+        metavar="N|full",
         help="Query limit when --benchmark is set.",
     )
     parser.add_argument(
@@ -89,6 +99,44 @@ def _parse_args() -> argparse.Namespace:
         default=None,
         help="Hybrid fusion strategy for parallel mode (only when --model hybrid).",
     )
+    parser.add_argument(
+        "--ablation",
+        action="store_true",
+        help="Run query-refinement ablation study (five conditions, all models).",
+    )
+    parser.add_argument(
+        "--ablation-doc-limit",
+        type=int,
+        default=1000,
+        metavar="N",
+        help="Document limit when --ablation is set.",
+    )
+    parser.add_argument(
+        "--ablation-query-limit",
+        type=int,
+        default=50,
+        metavar="N",
+        help="Query limit when --ablation is set.",
+    )
+    parser.add_argument(
+        "--error-analysis",
+        action="store_true",
+        help="Run per-query error analysis across refinement ablation conditions.",
+    )
+    parser.add_argument(
+        "--error-analysis-doc-limit",
+        type=int,
+        default=500,
+        metavar="N",
+        help="Document limit when --error-analysis is set.",
+    )
+    parser.add_argument(
+        "--error-analysis-query-limit",
+        type=int,
+        default=30,
+        metavar="N",
+        help="Query limit when --error-analysis is set.",
+    )
     return parser.parse_args()
 
 
@@ -96,24 +144,60 @@ if __name__ == "__main__":
     args = _parse_args()
 
     import config
+    from utils.limit_parsing import parse_doc_limit, parse_query_limit
 
-    if args.benchmark:
+    doc_limit = parse_doc_limit(args.doc_limit)
+    query_limit = parse_query_limit(args.query_limit)
+    benchmark_doc_limit = parse_doc_limit(args.benchmark_doc_limit)
+    benchmark_query_limit = parse_query_limit(args.benchmark_query_limit)
+
+    if args.compare_all:
+        from benchmark.compare_all import generate_comparative_report
+
+        generate_comparative_report()
+    elif args.error_analysis:
+        from analysis.config import ErrorAnalysisConfig
+        from analysis.runner import run_error_analysis
+
+        analysis_cfg = ErrorAnalysisConfig(
+            dataset_name=config.DATASET_NAME,
+            doc_limit=args.error_analysis_doc_limit,
+            query_limit=args.error_analysis_query_limit,
+            top_k=args.top_k,
+            models=list(config.MODEL_NAMES.values()),
+        )
+        run_error_analysis(analysis_cfg)
+    elif args.ablation:
+        from benchmark.ablation_config import AblationStudyConfig
+        from benchmark.ablation_runner import run_ablation_study
+
+        ablation_cfg = AblationStudyConfig(
+            dataset_name=config.DATASET_NAME,
+            doc_limit=args.ablation_doc_limit,
+            query_limit=args.ablation_query_limit,
+            top_k=args.top_k,
+            models=list(config.MODEL_NAMES.values()),
+        )
+        run_ablation_study(ablation_cfg)
+    elif args.benchmark:
         from benchmark.config import BenchmarkConfig
         from benchmark.runner import run_benchmark
 
         bench_cfg = BenchmarkConfig(
-            doc_limit=args.benchmark_doc_limit,
-            query_limit=args.benchmark_query_limit,
+            doc_limit=benchmark_doc_limit if benchmark_doc_limit is not None else config.FULL_DOC_COUNT,
+            query_limit=benchmark_query_limit if benchmark_query_limit is not None else config.FULL_QUERY_LIMIT,
             top_k=args.top_k,
+            enable_prf=args.enable_prf,
         )
         run_benchmark(bench_cfg)
     else:
         cfg = RuntimeConfig(
             mode=args.mode,
             model=config.MODEL_NAMES.get(args.model, args.model),
-            doc_limit=args.doc_limit,
-            query_limit=args.query_limit,
+            doc_limit=doc_limit,
+            query_limit=query_limit,
             top_k=args.top_k,
+            enable_prf=args.enable_prf,
             hybrid_mode=args.hybrid_mode or config.HYBRID_PARAMS["mode"],
             hybrid_fusion=args.hybrid_fusion or config.HYBRID_PARAMS["fusion_strategy"],
         )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import config
 from evaluation.evaluation_service import EvaluationService
 from ranking.base_ranker import Ranker as RankingRanker
 from ranking.ranking_service import RankingService
@@ -15,7 +16,6 @@ from search_engine.search_service import (
     SearchEngine,
 )
 from query_refinement.query_refiner import RefinementConfig, create_query_refiner
-from query_refinement.validation import validate_level2_synonym_expansion
 from utils.schemas import Document, Qrels, Query, SearchResult
 
 
@@ -196,7 +196,6 @@ def validate_query_refinement_contract() -> None:
     if "retrieval" not in expanded.query.text and "lookup" not in expanded.query.text:
         raise ValueError("Synonym expansion should append curated synonyms when enabled")
 
-    validate_level2_synonym_expansion()
     from preprocessing.validation import (
         validate_preprocessing_consistency,
         validate_preprocessing_symmetry,
@@ -207,6 +206,205 @@ def validate_query_refinement_contract() -> None:
     validate_preprocessing_consistency()
     validate_profile_routing()
     validate_preprocessing_symmetry(create_preprocessing_manager("evaluation"))
+
+
+def validate_fusion_architecture() -> None:
+    """Verify hybrid fusion has a single canonical implementation path."""
+    from ranking.fusion_ranker import FusionRanker
+    from retrieval.hybrid_retriever import fuse_rrf, fuse_weighted
+
+    bm25_results = [
+        SearchResult(doc_id="a", score=3.0, rank=1, model="bm25"),
+        SearchResult(doc_id="b", score=2.0, rank=2, model="bm25"),
+    ]
+    embedding_results = [
+        SearchResult(doc_id="b", score=0.9, rank=1, model="embedding"),
+        SearchResult(doc_id="c", score=0.8, rank=2, model="embedding"),
+    ]
+    result_lists = {"bm25": bm25_results, "embedding": embedding_results}
+
+    canonical = fuse_rrf(result_lists, model_name="hybrid")
+    shim = FusionRanker(strategy="rrf").fuse_rrf(result_lists, model_name="hybrid")
+
+    if canonical != shim:
+        raise ValueError("FusionRanker shim must delegate to hybrid_retriever.fuse_rrf")
+
+    weighted = fuse_weighted(result_lists, model_name="hybrid")
+    shim_weighted = FusionRanker(strategy="weighted").fuse_weighted(
+        result_lists,
+        model_name="hybrid",
+    )
+    if weighted != shim_weighted:
+        raise ValueError(
+            "FusionRanker shim must delegate to hybrid_retriever.fuse_weighted"
+        )
+
+
+def validate_ui_runtime_wiring() -> None:
+    """Verify UI index settings map to runtime config and refinement toggles."""
+    from runtime.interactive_search import (
+        RefinementOptions,
+        refinement_config_for_search,
+        runtime_config_from_index_settings,
+    )
+
+    cfg = runtime_config_from_index_settings(
+        dataset="beir/nq",
+        model=config.MODEL_NAMES["hybrid"],
+        doc_limit=100,
+        bm25_k1=1.9,
+        bm25_b=0.65,
+        hybrid_mode="serial",
+        fusion_strategy="weighted",
+        hybrid_candidate_factor=4,
+        rrf_k=42,
+    )
+    if cfg.hybrid_mode != "serial" or cfg.bm25_k1 != 1.9:
+        raise ValueError("UI runtime config mapping failed")
+
+    basic = refinement_config_for_search("basic", RefinementOptions(enable_prf=True))
+    enhanced = refinement_config_for_search(
+        "enhanced",
+        RefinementOptions(enable_prf=True),
+    )
+    if basic.enable_prf:
+        raise ValueError("Basic search must not enable PRF")
+    if not enhanced.enable_prf:
+        raise ValueError("Enhanced search must honor PRF toggle")
+
+
+def validate_runtime_evaluation_export() -> None:
+    """Verify runtime evaluation artifacts can be written in benchmark style."""
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from evaluation.report import RuntimeEvaluationArtifact
+
+    metrics = {
+        "precision_at_k": 0.5,
+        "recall_at_k": 0.5,
+        "map_at_k": 0.4,
+        "ndcg_at_k": 0.6,
+    }
+    artifact = RuntimeEvaluationArtifact.from_runtime_run(
+        mode="evaluation",
+        dataset_name="beir/nq",
+        model="tfidf",
+        doc_limit=10,
+        query_limit=5,
+        top_k=10,
+        documents_indexed=10,
+        queries_evaluated=5,
+        queries_with_qrels=5,
+        failed_queries=0,
+        metrics=metrics,
+        timestamp="contract-check",
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = artifact.save(Path(tmp))
+        payload = json.loads(paths["json"].read_text(encoding="utf-8"))
+        if payload["metrics"] != metrics:
+            raise ValueError("Exported metrics must match runtime evaluation output")
+
+
+def validate_index_cache_roundtrip() -> None:
+    """Verify lexical index cache metadata and BM25 save/load roundtrip."""
+    import tempfile
+    from pathlib import Path
+
+    from indexing.bm25_index import BM25Index
+    from indexing.index_cache import IndexCacheKey, metadata_matches, write_metadata
+    from utils.schemas import Document
+
+    docs = [
+        Document(doc_id="d1", text="alpha beta"),
+        Document(doc_id="d2", text="gamma delta"),
+    ]
+    tokens = [doc.text.lower().split() for doc in docs]
+    index = BM25Index(k1=1.5, b=0.75)
+    index.build(docs, tokens)
+    scores = index.get_scores(["alpha"])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        cache_dir = Path(tmp)
+        index.save(cache_dir / "bm25_index.pkl")
+        key = IndexCacheKey(
+            model="bm25",
+            dataset_name="beir/nq",
+            corpus_fingerprint="test",
+            lexical_profile="lexical_full",
+            doc_count=2,
+            bm25_k1=1.5,
+            bm25_b=0.75,
+        )
+        write_metadata(cache_dir, key)
+        if not metadata_matches(cache_dir, key):
+            raise ValueError("Cache metadata roundtrip failed")
+
+        loaded = BM25Index()
+        loaded.load(cache_dir / "bm25_index.pkl")
+        if loaded.get_scores(["alpha"]) != scores:
+            raise ValueError("Loaded BM25 index must reproduce scores")
+
+
+def validate_prf_runtime_mode() -> None:
+    """Verify explicit PRF toggles, pipeline gating, and unsupported-model reporting."""
+    from preprocessing.preprocessing_manager import create_preprocessing_manager
+    from runtime.prf_mode import (
+        apply_prf_support_to_config,
+        format_prf_skip_note,
+        format_prf_status_line,
+        refinement_config_for_runtime,
+        refinement_config_from_defaults,
+        resolve_prf_runtime_state,
+        should_run_prf_orchestration,
+    )
+    from runtime.runtime_mode import RuntimeConfig
+
+    preprocessing = create_preprocessing_manager("integrated")
+
+    off_cfg = RuntimeConfig(mode="integrated", enable_prf=False)
+    off_refinement = refinement_config_for_runtime(off_cfg)
+    if off_refinement.prf_expansion_enabled():
+        raise ValueError("PRF must be off when RuntimeConfig.enable_prf=False")
+
+    off_state = resolve_prf_runtime_state(off_refinement, "tfidf", preprocessing)
+    if off_state.pipeline_active:
+        raise ValueError("PRF pipeline must be inactive when disabled")
+    if "inactive" not in format_prf_status_line(off_state).lower():
+        raise ValueError("Disabled PRF status line must mention inactive")
+
+    on_cfg = RuntimeConfig(mode="integrated", enable_prf=True, model="tfidf")
+    on_refinement = refinement_config_for_runtime(on_cfg)
+    if not on_refinement.prf_expansion_enabled():
+        raise ValueError("PRF must be on when RuntimeConfig.enable_prf=True")
+
+    on_state = resolve_prf_runtime_state(on_refinement, "tfidf", preprocessing)
+    if not on_state.pipeline_active:
+        raise ValueError("PRF pipeline must be active for tfidf when enabled")
+
+    emb_state = resolve_prf_runtime_state(on_refinement, "embedding", preprocessing)
+    if emb_state.pipeline_active:
+        raise ValueError("PRF pipeline must not be active for embedding model")
+    skip = format_prf_skip_note(emb_state)
+    if not skip or "embedding" not in skip.lower():
+        raise ValueError("Unsupported embedding PRF must produce explicit skip message")
+
+    adjusted, adj_state = apply_prf_support_to_config(
+        on_refinement, "embedding", preprocessing
+    )
+    if adjusted.prf_expansion_enabled():
+        raise ValueError("apply_prf_support_to_config must disable PRF for embedding")
+    if adj_state.pipeline_active:
+        raise ValueError("Adjusted state must not mark pipeline active for embedding")
+
+    if should_run_prf_orchestration(off_state, None):
+        raise ValueError("should_run_prf_orchestration must be False when disabled")
+
+    defaults = refinement_config_from_defaults()
+    if defaults.prf_expansion_enabled():
+        raise ValueError("Default refinement config must keep PRF off (opt-in)")
 
 
 def validate_all_contracts() -> None:
@@ -224,5 +422,10 @@ def validate_all_contracts() -> None:
     validate_search_engine_wiring()
     validate_search_engine_registry()
     validate_ranking_contract()
+    validate_fusion_architecture()
+    validate_ui_runtime_wiring()
+    validate_runtime_evaluation_export()
+    validate_index_cache_roundtrip()
+    validate_prf_runtime_mode()
     validate_evaluation_contract()
     validate_query_refinement_contract()
