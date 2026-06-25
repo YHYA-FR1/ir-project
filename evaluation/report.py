@@ -67,6 +67,7 @@ class RuntimeEvaluationArtifact:
         timestamp: str | None = None,
         telemetry: dict[str, Any] | None = None,
         enable_prf: bool = False,
+        evaluation_provenance: dict[str, Any] | None = None,
     ) -> RuntimeEvaluationArtifact:
         """Build an artifact from a completed ``EngineRuntime`` evaluation run."""
         stamp = timestamp or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -84,6 +85,8 @@ class RuntimeEvaluationArtifact:
             "timestamp": stamp,
             "enable_prf": enable_prf,
         }
+        if evaluation_provenance:
+            meta["evaluation_provenance"] = dict(evaluation_provenance)
         if telemetry:
             meta["telemetry"] = dict(telemetry)
         return cls(
@@ -116,6 +119,27 @@ class RuntimeEvaluationArtifact:
             f"queries_with_qrels={meta.get('queries_with_qrels')}, "
             f"failed_queries={meta.get('failed_queries')}",
         ]
+        provenance = meta.get("evaluation_provenance")
+        if provenance:
+            lines.extend(
+                [
+                    "",
+                    "### Evaluation provenance",
+                    "",
+                    f"- official_test_only: {provenance.get('official_test_only')}",
+                    f"- evaluation_split: {provenance.get('evaluation_split')}",
+                    f"- qrel_query_count: {provenance.get('qrel_query_count')}",
+                    f"- qrel_judgment_count: {provenance.get('qrel_judgment_count')}",
+                    f"- query_source: {provenance.get('query_source')}",
+                    f"- qrel_source: {provenance.get('qrel_source')}",
+                    f"- split_description: {provenance.get('split_description')}",
+                ]
+            )
+            excluded = provenance.get("excluded_without_qrels") or []
+            if excluded:
+                lines.append(
+                    f"- excluded_without_qrels: {len(excluded)} queries omitted"
+                )
         telemetry = meta.get("telemetry")
         if telemetry:
             lines.extend(

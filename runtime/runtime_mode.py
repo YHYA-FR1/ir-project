@@ -64,6 +64,8 @@ class RuntimeConfig:
     output_dir: Path | None = None
     use_index_cache: bool = True
     invalidate_index_cache: bool = False
+    # Build index/cache only — skip query loop and evaluation.
+    build_only: bool = False
     # PRF is opt-in: transformer expansion + pipeline orchestration (default off).
     enable_prf: bool = False
 

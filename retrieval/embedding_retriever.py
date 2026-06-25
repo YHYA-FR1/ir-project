@@ -85,7 +85,12 @@ class _SentenceTransformerEncoder:
 
     def __call__(self, texts: list[str]) -> np.ndarray:
         model = self._ensure_model()
-        embeddings = model.encode(texts, convert_to_numpy=True, show_progress_bar=False)
+        embeddings = model.encode(
+            texts,
+            batch_size=config.EMBEDDING_ENCODE_BATCH_SIZE,
+            convert_to_numpy=True,
+            show_progress_bar=False,
+        )
         return np.asarray(embeddings, dtype=float)
 
 
@@ -149,7 +154,23 @@ class EmbeddingRetriever(BaseRetriever):
 
     def _encode(self, texts: list[str]) -> np.ndarray:
         encoder = self._resolve_encoder()
-        return np.asarray(encoder(texts), dtype=float)
+        if not texts:
+            return np.empty((0, 0), dtype=float)
+        if len(texts) == 1:
+            return np.asarray(encoder(texts), dtype=float)
+
+        batch_size = config.EMBEDDING_ENCODE_BATCH_SIZE
+        if len(texts) <= batch_size:
+            return np.asarray(encoder(texts), dtype=float)
+
+        first_batch = np.asarray(encoder(texts[:batch_size]), dtype=float)
+        dim = first_batch.shape[1]
+        vectors = np.empty((len(texts), dim), dtype=float)
+        vectors[:batch_size] = first_batch
+        for start in range(batch_size, len(texts), batch_size):
+            end = min(start + batch_size, len(texts))
+            vectors[start:end] = np.asarray(encoder(texts[start:end]), dtype=float)
+        return vectors
 
     def save(self, path: Path) -> None:
         """Persist document embedding vectors for cache reuse."""

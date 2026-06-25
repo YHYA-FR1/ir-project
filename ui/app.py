@@ -129,12 +129,22 @@ def _run_batch_evaluation(model: str, query_limit: int, top_k: int) -> dict[str,
         results = engine.search(refined.query.text, model=model, top_k=top_k)
         run_results[query.query_id] = ranker.rank(results)
 
-    eval_qrels = {qid: qrels[qid] for qid in run_results if qid in qrels}
-    metrics = evaluator.evaluate(run_results, eval_qrels, k=top_k)
+    from evaluation.integrity import run_official_evaluation
+
+    metrics, provenance = run_official_evaluation(
+        evaluator,
+        dataset_name=config.DATASET_NAME,
+        queries=queries,
+        qrels=qrels,
+        run_results=run_results,
+        documents_count=len(st.session_state.get("documents", [])),
+        k=top_k,
+    )
     return {
         "queries_run": len(run_results),
-        "queries_with_qrels": len(eval_qrels),
+        "queries_with_qrels": provenance.queries_with_qrels,
         "metrics": metrics,
+        "evaluation_provenance": provenance.to_metadata(),
     }
 
 

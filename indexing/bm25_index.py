@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-import pickle
 from pathlib import Path
 
 from rank_bm25 import BM25Okapi
 
 import config
+from indexing.artifact_io import (
+    artifact_exists,
+    load_compressed_pickle,
+    save_compressed_pickle,
+)
 from indexing.base_index import BaseIndexer
 from utils.schemas import Document, Tokens
+
+BM25_ARTIFACT_STEM = "bm25_index"
 
 
 class BM25Index(BaseIndexer):
@@ -57,23 +63,34 @@ class BM25Index(BaseIndexer):
         }
 
     def save(self, path: Path) -> None:
-        """Persist the BM25 index to disk."""
+        """Persist the BM25 index to disk as a compressed artifact."""
         path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.suffix == ".pkl":
+            artifact_base = path.with_suffix("")
+        elif path.name.endswith(".pkl.gz"):
+            artifact_base = path.with_suffix("").with_suffix("")
+        else:
+            artifact_base = path / BM25_ARTIFACT_STEM
+
         payload = {
             "k1": self._k1,
             "b": self._b,
             "doc_ids": self._doc_ids,
             "bm25": self._bm25,
         }
-        with path.open("wb") as handle:
-            pickle.dump(payload, handle)
+        save_compressed_pickle(artifact_base, payload)
 
     def load(self, path: Path) -> None:
         """Load a previously saved BM25 index from disk."""
         path = Path(path)
-        with path.open("rb") as handle:
-            payload = pickle.load(handle)
+        if path.suffix == ".pkl":
+            payload = load_compressed_pickle(path.with_suffix(""), legacy_path=path)
+        elif path.name.endswith(".pkl.gz"):
+            payload = load_compressed_pickle(path.with_suffix("").with_suffix(""))
+        else:
+            if not artifact_exists(path, stem=BM25_ARTIFACT_STEM):
+                raise FileNotFoundError(f"BM25 cache artifact missing at {path}")
+            payload = load_compressed_pickle(path / BM25_ARTIFACT_STEM)
 
         self._k1 = payload["k1"]
         self._b = payload["b"]

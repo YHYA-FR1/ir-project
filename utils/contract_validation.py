@@ -210,8 +210,16 @@ def validate_query_refinement_contract() -> None:
 
 def validate_fusion_architecture() -> None:
     """Verify hybrid fusion has a single canonical implementation path."""
-    from ranking.fusion_ranker import FusionRanker
+    from retrieval.hybrid_contract import (
+        assert_canonical_fusion_owner,
+        assert_hybrid_retriever_routes_fusion,
+        verify_rrf_is_rank_based,
+        verify_weighted_normalizes_per_list,
+    )
     from retrieval.hybrid_retriever import fuse_rrf, fuse_weighted
+
+    assert_canonical_fusion_owner()
+    assert_hybrid_retriever_routes_fusion()
 
     bm25_results = [
         SearchResult(doc_id="a", score=3.0, rank=1, model="bm25"),
@@ -224,6 +232,8 @@ def validate_fusion_architecture() -> None:
     result_lists = {"bm25": bm25_results, "embedding": embedding_results}
 
     canonical = fuse_rrf(result_lists, model_name="hybrid")
+    from ranking.fusion_ranker import FusionRanker
+
     shim = FusionRanker(strategy="rrf").fuse_rrf(result_lists, model_name="hybrid")
 
     if canonical != shim:
@@ -238,6 +248,12 @@ def validate_fusion_architecture() -> None:
         raise ValueError(
             "FusionRanker shim must delegate to hybrid_retriever.fuse_weighted"
         )
+
+    if not verify_rrf_is_rank_based(result_lists):
+        raise ValueError("RRF must be rank-based and invariant to raw score scale")
+
+    if not verify_weighted_normalizes_per_list(result_lists):
+        raise ValueError("Weighted fusion must min-max normalize per retriever list")
 
 
 def validate_ui_runtime_wiring() -> None:
@@ -328,7 +344,7 @@ def validate_index_cache_roundtrip() -> None:
 
     with tempfile.TemporaryDirectory() as tmp:
         cache_dir = Path(tmp)
-        index.save(cache_dir / "bm25_index.pkl")
+        index.save(cache_dir)
         key = IndexCacheKey(
             model="bm25",
             dataset_name="beir/nq",
@@ -339,11 +355,18 @@ def validate_index_cache_roundtrip() -> None:
             bm25_b=0.75,
         )
         write_metadata(cache_dir, key)
+        from indexing.artifact_io import write_artifact_manifest
+        from indexing.index_cache import artifact_files_for_model
+
+        write_artifact_manifest(
+            cache_dir,
+            artifact_files_for_model(cache_dir, config.MODEL_NAMES["bm25"]),
+        )
         if not metadata_matches(cache_dir, key):
             raise ValueError("Cache metadata roundtrip failed")
 
         loaded = BM25Index()
-        loaded.load(cache_dir / "bm25_index.pkl")
+        loaded.load(cache_dir)
         if loaded.get_scores(["alpha"]) != scores:
             raise ValueError("Loaded BM25 index must reproduce scores")
 

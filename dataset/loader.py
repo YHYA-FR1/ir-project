@@ -158,14 +158,33 @@ def load_queries(
 def load_qrels(dataset_name: Optional[str] = None) -> Qrels:
     """Load the full qrels table grouped by query_id for EvaluationService.
 
-    Always loads all relevance judgments. Partial qrels produce misleading
-    MAP and nDCG values and must not be used for evaluation.
+    Always loads all relevance judgments from the dataset qrels_iter stream.
+    Partial qrels produce misleading MAP and nDCG values and must not be used
+    for evaluation. Do not substitute load_qrels_debug() or synthetic qrels.
     """
     qrels: Qrels = {}
     for raw_qrel in _iter_raw_qrels(dataset_name):
         query_id, doc_id, relevance = _map_qrel_record(raw_qrel)
         qrels.setdefault(query_id, {})[doc_id] = relevance
     return qrels
+
+
+def load_official_query_id_set(dataset_name: Optional[str] = None) -> set[str]:
+    """Return the complete set of official dataset query IDs (for leakage checks)."""
+    return {query.query_id for query in iter_queries(dataset_name)}
+
+
+def count_qrel_judgments(qrels: Qrels) -> int:
+    """Count total (query, doc) relevance judgments in a qrels table."""
+    return sum(len(doc_map) for doc_map in qrels.values())
+
+
+def get_dataset_evaluation_info(dataset_name: Optional[str] = None) -> dict[str, str]:
+    """Document the official evaluation split for a dataset."""
+    from evaluation.integrity import get_evaluation_split_info
+
+    name = _resolve_dataset_name(dataset_name)
+    return {"dataset_name": name, **get_evaluation_split_info(name)}
 
 
 def load_qrels_debug(

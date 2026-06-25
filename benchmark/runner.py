@@ -303,8 +303,17 @@ class BenchmarkRunner:
             except Exception:
                 failed += 1
 
-        eval_qrels = {qid: qrels[qid] for qid in run_results if qid in qrels}
-        metrics = self._evaluator.evaluate(run_results, eval_qrels, k=cfg.top_k)
+        from evaluation.integrity import run_official_evaluation
+
+        metrics, _provenance = run_official_evaluation(
+            self._evaluator,
+            dataset_name=cfg.dataset_name,
+            queries=queries,
+            qrels=qrels,
+            run_results=run_results,
+            documents_count=len(documents),
+            k=cfg.top_k,
+        )
         elapsed = time.monotonic() - t0
 
         return ModelBenchmarkResult(

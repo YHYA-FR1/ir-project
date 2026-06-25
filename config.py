@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -17,6 +18,27 @@ FULL = True
 FULL_DOC_COUNT = 2_681_468
 FULL_QUERY_LIMIT = 3452
 FULL_DOC_LIMIT: int | None = None  # None → entire corpus (FULL_DOC_COUNT)
+
+# Official evaluation splits exposed by ir_datasets (single test split per BEIR corpus).
+OFFICIAL_EVALUATION_SPLITS: dict[str, dict[str, str]] = {
+    "beir/nq": {
+        "split": "test",
+        "query_source": "ir_datasets:beir/nq:queries_iter",
+        "qrel_source": "ir_datasets:beir/nq:qrels_iter",
+        "description": (
+            "BEIR Natural Questions official test queries and qrels. "
+            "beir/nq exposes one evaluation split; training/dev splits are not loaded."
+        ),
+    },
+    "beir/scifact": {
+        "split": "test",
+        "query_source": "ir_datasets:beir/scifact:queries_iter",
+        "qrel_source": "ir_datasets:beir/scifact:qrels_iter",
+        "description": (
+            "BEIR SciFact official test queries and qrels via ir_datasets."
+        ),
+    },
+}
 
 # Scaling checkpoints (infrastructure probe + extended validation)
 SCALING_DOC_CHECKPOINTS: tuple[int, ...] = (
@@ -65,9 +87,14 @@ MODEL_NAMES = {
 
 # Model parameters (placeholders)
 EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+EMBEDDING_ENCODE_BATCH_SIZE = int(
+    os.environ.get("IR_EMBEDDING_ENCODE_BATCH_SIZE", "256")
+)
 
 # On-disk index cache (bump when serialized index formats change).
-INDEX_CACHE_VERSION = 1
+INDEX_CACHE_VERSION = 2
+INDEX_ARTIFACT_FORMAT_VERSION = 1
+INDEX_CACHE_COMPRESSLEVEL = int(os.environ.get("IR_INDEX_CACHE_COMPRESSLEVEL", "6"))
 
 BM25_PARAMS = {
     "k1": 1.5,
@@ -111,3 +138,15 @@ QUERY_REFINEMENT = {
     "embedding_min_relative_similarity": 0.7,
     "embedding_fallback_to_original": True,
 }
+
+# PostgreSQL document store (original corpus text for UI preview by doc_id)
+# Enable with IR_DOCUMENT_STORE_ENABLED=1 and a valid IR_DOCUMENT_STORE_DATABASE_URL.
+DOCUMENT_STORE_ENABLED = os.environ.get(
+    "IR_DOCUMENT_STORE_ENABLED", "false"
+).strip().lower() in ("1", "true", "yes", "on")
+DOCUMENT_STORE_DATABASE_URL = os.environ.get(
+    "IR_DOCUMENT_STORE_DATABASE_URL",
+    os.environ.get("DATABASE_URL", "postgresql://localhost:5432/ir_project"),
+)
+DOCUMENT_STORE_TABLE_NAME = os.environ.get("IR_DOCUMENT_STORE_TABLE", "ir_documents")
+DOCUMENT_STORE_BATCH_SIZE = int(os.environ.get("IR_DOCUMENT_STORE_BATCH_SIZE", "500"))

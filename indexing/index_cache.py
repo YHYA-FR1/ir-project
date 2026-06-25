@@ -7,12 +7,20 @@ import json
 import shutil
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import config
+from indexing.artifact_io import (
+    artifact_exists,
+    compressed_pickle_name,
+    verify_artifact_manifest,
+)
+from indexing.bm25_index import BM25_ARTIFACT_STEM
+from indexing.tfidf_index import TFIDF_ARTIFACT_STEM
 from utils.schemas import Document
 
 METADATA_FILENAME = "metadata.json"
+CacheStartMode = Literal["cold", "warm"]
 
 
 @dataclass(frozen=True)
@@ -105,16 +113,47 @@ def invalidate_cache(cache_path: Path) -> None:
 
 
 def cache_is_valid(cache_path: Path, key: IndexCacheKey) -> bool:
-    """Check metadata and required payload files for a cache entry."""
+    """Check metadata, artifact manifest, and required payload files."""
     if not metadata_matches(cache_path, key):
+        return False
+    if not verify_artifact_manifest(cache_path):
         return False
 
     if key.model == config.MODEL_NAMES["tfidf"]:
-        return (cache_path / "tfidf_index.pkl").is_file()
+        return artifact_exists(cache_path, stem=TFIDF_ARTIFACT_STEM)
     if key.model == config.MODEL_NAMES["bm25"]:
-        return (cache_path / "bm25_index.pkl").is_file()
+        return artifact_exists(cache_path, stem=BM25_ARTIFACT_STEM)
     if key.model == config.MODEL_NAMES["embedding"]:
         return (cache_path / "vectors.npz").is_file() and (
             cache_path / "embedding_meta.json"
         ).is_file()
     return False
+
+
+def resolve_cache_start_mode(
+    cache_path: Path,
+    key: IndexCacheKey,
+    *,
+    use_cache: bool,
+    invalidate: bool,
+) -> CacheStartMode:
+    """Return warm when a valid on-disk cache can be loaded without rebuilding."""
+    if not use_cache or invalidate:
+        return "cold"
+    if cache_is_valid(cache_path, key):
+        return "warm"
+    return "cold"
+
+
+def artifact_files_for_model(cache_path: Path, model: str) -> list[Path]:
+    """Return persisted artifact paths for manifest checksum generation."""
+    if model == config.MODEL_NAMES["tfidf"]:
+        compressed = cache_path / compressed_pickle_name(TFIDF_ARTIFACT_STEM)
+        return [compressed] if compressed.is_file() else []
+    if model == config.MODEL_NAMES["bm25"]:
+        compressed = cache_path / compressed_pickle_name(BM25_ARTIFACT_STEM)
+        return [compressed] if compressed.is_file() else []
+    if model == config.MODEL_NAMES["embedding"]:
+        files = [cache_path / "vectors.npz", cache_path / "embedding_meta.json"]
+        return [path for path in files if path.is_file()]
+    return []

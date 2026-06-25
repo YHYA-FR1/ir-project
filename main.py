@@ -66,6 +66,33 @@ def _parse_args() -> argparse.Namespace:
         help="Enable PRF query refinement (lexical models only; default off).",
     )
     parser.add_argument(
+        "--build-index-only",
+        action="store_true",
+        help="Build index/cache only; skip query loop and evaluation.",
+    )
+    parser.add_argument(
+        "--ingest-documents",
+        action="store_true",
+        help="Ingest the official dataset corpus into PostgreSQL (no retrieval run).",
+    )
+    parser.add_argument(
+        "--ingest-limit",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Optional document cap for PostgreSQL ingestion (full corpus when omitted).",
+    )
+    parser.add_argument(
+        "--ingest-force",
+        action="store_true",
+        help="Re-ingest documents even when the dataset is already stored.",
+    )
+    parser.add_argument(
+        "--smoke",
+        action="store_true",
+        help="Run integrity, index-cache, and document-store smoke checks.",
+    )
+    parser.add_argument(
         "--benchmark",
         action="store_true",
         help="Run full model comparison benchmark (all models, baseline vs enhanced).",
@@ -155,6 +182,45 @@ if __name__ == "__main__":
         from benchmark.compare_all import generate_comparative_report
 
         generate_comparative_report()
+    elif args.smoke:
+        from evaluation.smoke import run_smoke_checks as run_eval_smoke
+        from indexing.smoke import run_smoke_checks as run_index_smoke
+
+        reports = [
+            ("evaluation integrity", run_eval_smoke()),
+            ("index cache", run_index_smoke()),
+        ]
+        if config.DOCUMENT_STORE_ENABLED:
+            from dataset.document_store.smoke import run_smoke_checks as run_store_smoke
+
+            reports.append(("document store", run_store_smoke()))
+        else:
+            print("Document store smoke skipped (IR_DOCUMENT_STORE_ENABLED is off).")
+
+        exit_code = 0
+        for label, report in reports:
+            print(report.render())
+            print("")
+            if not report.passed:
+                exit_code = 1
+        raise SystemExit(exit_code)
+    elif args.ingest_documents:
+        from dataset.document_store.ingest import ingest_documents
+
+        report = ingest_documents(
+            limit=args.ingest_limit,
+            force=args.ingest_force,
+        )
+        if report.skipped_existing:
+            print(
+                f"Dataset {report.dataset_name!r} already loaded "
+                f"({report.total_in_store} documents). Use --ingest-force to re-ingest."
+            )
+        else:
+            print(
+                f"Ingested {report.inserted} documents for {report.dataset_name!r}; "
+                f"total in store: {report.total_in_store}."
+            )
     elif args.error_analysis:
         from analysis.config import ErrorAnalysisConfig
         from analysis.runner import run_error_analysis
@@ -198,6 +264,7 @@ if __name__ == "__main__":
             query_limit=query_limit,
             top_k=args.top_k,
             enable_prf=args.enable_prf,
+            build_only=args.build_index_only,
             hybrid_mode=args.hybrid_mode or config.HYBRID_PARAMS["mode"],
             hybrid_fusion=args.hybrid_fusion or config.HYBRID_PARAMS["fusion_strategy"],
         )

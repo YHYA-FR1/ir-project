@@ -202,3 +202,70 @@ All modes return `list[SearchResult]` with:
 | `retrieval/embedding_retriever.py` | Dense sub-retriever |
 | `tests/test_hybrid_retriever.py` | Core hybrid tests |
 | `tests/test_hybrid_modes.py` | Mode selector & config tests |
+| `tests/test_hybrid_fusion_contract.py` | Frozen fusion contract & determinism |
+| `retrieval/hybrid_contract.py` | Frozen owner metadata and validation helpers |
+| `retrieval/hybrid_smoke.py` | CLI smoke: `python -m retrieval.hybrid_smoke` |
+
+---
+
+## 8. Frozen scientific contract
+
+This section is the authoritative justification for reviewers. **Do not duplicate
+fusion logic outside `hybrid_retriever.py`.**
+
+### Single fusion owner
+
+| Role | Module | Status |
+|---|---|---|
+| **Canonical** | `retrieval/hybrid_retriever.py` (`fuse_rrf`, `fuse_weighted`, `HybridRetriever._fuse`) | Active |
+| **Deprecated shim** | `ranking/fusion_ranker.py` (`FusionRanker`) | Delegates only; do not extend |
+| **Not fusion** | `ranking/score_ranker.py` | Post-retrieval rank normalization only |
+
+Contract constants live in `retrieval/hybrid_contract.py` (`HYBRID_FUSION_VERSION`).
+
+### Parallel vs serial (distinct pipelines)
+
+| Mode | BM25 | Embedding | Combines scores? |
+|---|---|---|---|
+| **parallel** | Full corpus search | Full corpus search | **Yes** — RRF or weighted fusion |
+| **serial** | Stage 1: candidate pool | Stage 2: rerank candidates only | **No** — stage-2 ordering only |
+
+Serial mode is a **two-stage retrieve-then-rerank** pipeline, not a hidden fusion.
+It never calls `_fuse()` or averages BM25/embedding scores.
+
+### Why RRF is scientifically valid (default)
+
+RRF uses **rank positions only**:
+
+```
+RRF(d) = Σ 1/(k + rank_L(d))
+```
+
+- BM25 scores (unbounded positives) and cosine similarities ([0,1] or similar)
+  are **incomparable**; RRF avoids mixing them directly.
+- Documents strong in both lists accumulate mass without scale calibration.
+- Deterministic tie-break on `doc_id`.
+- Invariant to monotonic score rescaling within each list (validated in tests).
+
+This is **not** an arithmetic mean of raw retriever scores.
+
+### Why weighted fusion is valid (optional)
+
+1. Min-max normalize **each list independently** to [0, 1].
+2. Combine: `fused(d) = Σ weight_m × normalized_m(d)` (default equal weights).
+
+Raw BM25 and embedding scores are never added directly. Equal weights produce a
+**weighted sum of normalized scores**, not `(bm25 + embedding) / 2` on raw values.
+
+### Determinism & stability
+
+- Fixed sort keys: `(-score, doc_id)` after fusion.
+- Repeated `search()` calls with identical inputs return identical `SearchResult` lists.
+- `python -m retrieval.hybrid_smoke` runs the frozen contract checks.
+
+### Validation commands
+
+```bash
+python -m retrieval.hybrid_smoke
+python -m pytest tests/test_hybrid_fusion_contract.py tests/test_hybrid_retriever.py -q
+```

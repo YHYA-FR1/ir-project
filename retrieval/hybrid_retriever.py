@@ -3,6 +3,7 @@
 Canonical owner for parallel-mode result fusion (``fuse_rrf``, ``fuse_weighted``).
 ``ranking.fusion_ranker.FusionRanker`` is a deprecated shim that delegates here.
 
+Frozen contract: ``retrieval/hybrid_contract.py`` (version, owner, validation).
 See ``retrieval/HYBRID_RETRIEVAL.md`` for mode selection, fusion strategies,
 and UI integration notes.
 """

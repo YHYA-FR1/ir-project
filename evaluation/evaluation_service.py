@@ -35,8 +35,13 @@ class EvaluationService(BaseEvaluator):
         k: int = 10,
         run_metadata: dict[str, str] | None = None,
     ) -> EvaluationReport:
-        """Compute per-query and aggregated metrics."""
-        query_ids = sorted(set(run_results.keys()) | set(qrels.keys()))
+        """Compute per-query and aggregated metrics.
+
+        Only queries present in both *run_results* and *qrels* are scored.
+        Callers should pass outputs from ``prepare_official_evaluation`` so
+        metrics are computed on official judged queries only.
+        """
+        query_ids = sorted(set(run_results.keys()) & set(qrels.keys()))
         per_query: dict[str, QueryMetrics] = {}
 
         for query_id in query_ids:

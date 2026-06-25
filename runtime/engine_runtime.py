@@ -73,6 +73,7 @@ def _build_retriever(
     bm25_k1: float | None = None,
     bm25_b: float | None = None,
     log: Any | None = None,
+    cache_telemetry: dict[str, str] | None = None,
 ) -> Any:
     """Instantiate and fit the requested retriever on the provided corpus.
 
@@ -89,18 +90,34 @@ def _build_retriever(
     resolved_b = bm25_b if bm25_b is not None else config.BM25_PARAMS["b"]
     cache_dataset = dataset_name if use_index_cache else None
 
+    def _finalize_cache_telemetry(component_modes: dict[str, str]) -> None:
+        if cache_telemetry is None or not component_modes:
+            return
+        for label, mode in component_modes.items():
+            cache_telemetry[f"{label}_cache_mode"] = mode
+        modes = list(component_modes.values())
+        if any(mode == "cold" for mode in modes):
+            cache_telemetry["cache_mode"] = "cold"
+        elif modes and all(mode == "warm" for mode in modes):
+            cache_telemetry["cache_mode"] = "warm"
+
     if model_name == config.MODEL_NAMES["tfidf"]:
-        return build_tfidf_retriever(
+        component_telemetry: dict[str, str] = {}
+        retriever = build_tfidf_retriever(
             documents,
             preprocessing,
             dataset_name=cache_dataset,
             use_cache=use_index_cache,
             invalidate_cache_flag=invalidate_index_cache,
             log=log,
+            telemetry=component_telemetry,
         )
+        _finalize_cache_telemetry({"tfidf": component_telemetry.get("cache_mode", "cold")})
+        return retriever
 
     if model_name == config.MODEL_NAMES["bm25"]:
-        return build_bm25_retriever(
+        component_telemetry = {}
+        retriever = build_bm25_retriever(
             documents,
             preprocessing,
             dataset_name=cache_dataset,
@@ -109,22 +126,33 @@ def _build_retriever(
             k1=resolved_k1,
             b=resolved_b,
             log=log,
+            telemetry=component_telemetry,
         )
+        _finalize_cache_telemetry({"bm25": component_telemetry.get("cache_mode", "cold")})
+        return retriever
 
     if model_name == config.MODEL_NAMES["embedding"]:
-        return build_embedding_retriever(
+        component_telemetry = {}
+        retriever = build_embedding_retriever(
             documents,
             preprocessing,
             dataset_name=cache_dataset,
             use_cache=use_index_cache,
             invalidate_cache_flag=invalidate_index_cache,
             log=log,
+            telemetry=component_telemetry,
         )
+        _finalize_cache_telemetry(
+            {"embedding": component_telemetry.get("cache_mode", "cold")}
+        )
+        return retriever
 
     if model_name == config.MODEL_NAMES["hybrid"]:
         from retrieval.hybrid_retriever import HybridConfig, HybridRetriever
 
-        bundle = preprocessing.hybrid_bundle()
+        preprocessing.hybrid_bundle()
+        bm25_telemetry: dict[str, str] = {}
+        emb_telemetry: dict[str, str] = {}
         bm25 = build_bm25_retriever(
             documents,
             preprocessing,
@@ -134,6 +162,7 @@ def _build_retriever(
             k1=resolved_k1,
             b=resolved_b,
             log=log,
+            telemetry=bm25_telemetry,
         )
         emb = build_embedding_retriever(
             documents,
@@ -142,6 +171,13 @@ def _build_retriever(
             use_cache=use_index_cache,
             invalidate_cache_flag=invalidate_index_cache,
             log=log,
+            telemetry=emb_telemetry,
+        )
+        _finalize_cache_telemetry(
+            {
+                "bm25": bm25_telemetry.get("cache_mode", "cold"),
+                "embedding": emb_telemetry.get("cache_mode", "cold"),
+            }
         )
         hybrid_cfg = HybridConfig(
             mode=hybrid_mode or config.HYBRID_PARAMS["mode"],
@@ -284,6 +320,8 @@ class EngineRuntime:
             f"queries={query_limit or 'all'}, top_k={top_k}"
         )
         self._log(f"PRF toggle: enable_prf={self._cfg.enable_prf}")
+        if self._cfg.build_only:
+            self._log("Build-only: index/cache build will skip query loop and evaluation.")
         self._log("")
 
         # ── 1. Dataset ────────────────────────────────────────────────
@@ -302,7 +340,7 @@ class EngineRuntime:
 
         if not documents:
             raise RuntimeError("No documents loaded — cannot run pipeline.")
-        if not queries:
+        if not self._cfg.build_only and not queries:
             raise RuntimeError("No queries loaded — cannot run pipeline.")
 
         # ── 2. Preprocessing ───────────────────────────────────────────
@@ -319,6 +357,7 @@ class EngineRuntime:
         # ── 3. Retriever + SearchEngine ───────────────────────────────
         self._log(f"2. Building retriever ({model}) …")
         t0 = time.monotonic()
+        cache_telemetry: dict[str, str] = {}
         retriever = _build_retriever(
             model,
             documents,
@@ -333,12 +372,40 @@ class EngineRuntime:
             bm25_k1=self._cfg.bm25_k1,
             bm25_b=self._cfg.bm25_b,
             log=self._log if self._cfg.use_index_cache else None,
+            cache_telemetry=cache_telemetry,
         )
         self._validate_no_stub_leakage(retriever)
-        engine = SearchEngine(retrievers={model: retriever})
         indexing_seconds = time.monotonic() - t0
         ram_after_index_mb = psutil.Process().memory_info().rss / (1024 * 1024)
         self._log(f"   Retriever ready ({indexing_seconds:.1f}s, RAM {ram_after_index_mb:.0f} MB)")
+
+        if self._cfg.build_only:
+            telemetry = self._build_runtime_telemetry(
+                dataset_name=dataset_name,
+                document_count=len(documents),
+                query_count=len(queries),
+                qrel_count=len(qrels),
+                cache_telemetry=cache_telemetry,
+                load_documents_seconds=load_documents_seconds,
+                indexing_seconds=indexing_seconds,
+                ram_before_mb=ram_before_mb,
+                ram_after_load_mb=ram_after_load_mb,
+                ram_after_index_mb=ram_after_index_mb,
+            )
+            self._log_telemetry_summary(telemetry)
+            return {
+                "mode": self._mode,
+                "build_only": True,
+                "dataset": dataset_name,
+                "model": model,
+                "documents_indexed": len(documents),
+                "doc_limit": doc_limit,
+                "query_limit": query_limit,
+                "use_index_cache": self._cfg.use_index_cache,
+                "telemetry": telemetry,
+            }
+
+        engine = SearchEngine(retrievers={model: retriever})
 
         # ── 4. Support services ───────────────────────────────────────
         refinement_config = refinement_config_for_runtime(self._cfg)
@@ -416,10 +483,24 @@ class EngineRuntime:
         self._log(f"   Completed {len(run_results)}/{len(queries)} queries via SearchEngine.")
 
         # ── 6. Evaluation ─────────────────────────────────────────────
-        self._log("4. Evaluating …")
-        eval_qrels = {qid: qrels[qid] for qid in run_results if qid in qrels}
-        covered = len(eval_qrels)
-        metrics = evaluator.evaluate(run_results, eval_qrels, k=top_k)
+        self._log("4. Evaluating (official dataset qrels only) …")
+        from evaluation.integrity import run_official_evaluation
+
+        metrics, provenance = run_official_evaluation(
+            evaluator,
+            dataset_name=dataset_name,
+            queries=queries,
+            qrels=qrels,
+            run_results=run_results,
+            documents_count=len(documents),
+            k=top_k,
+        )
+        covered = provenance.queries_with_qrels
+        if provenance.excluded_without_qrels:
+            self._log(
+                f"   Excluded {len(provenance.excluded_without_qrels)} queries "
+                "without official qrels"
+            )
 
         # ── 7. Report ─────────────────────────────────────────────────
         self._log("")
@@ -443,7 +524,27 @@ class EngineRuntime:
             "top_k": top_k,
             "enable_prf": self._cfg.enable_prf,
             "prf": prf_state.to_metadata(),
+            "evaluation_provenance": provenance.to_metadata(),
         }
+
+        telemetry = self._build_runtime_telemetry(
+            dataset_name=dataset_name,
+            document_count=len(documents),
+            query_count=len(queries),
+            qrel_count=len(qrels),
+            cache_telemetry=cache_telemetry,
+            load_documents_seconds=load_documents_seconds,
+            indexing_seconds=indexing_seconds,
+            total_query_seconds=total_query_seconds,
+            ram_before_mb=ram_before_mb,
+            ram_after_load_mb=ram_after_load_mb,
+            ram_after_index_mb=ram_after_index_mb,
+            avg_latency_ms=avg_latency_ms,
+            p50_latency_ms=p50_latency_ms,
+            p95_latency_ms=p95_latency_ms,
+        )
+        result["telemetry"] = telemetry
+        self._log_telemetry_summary(telemetry)
 
         if self._mode == "evaluation":
             from datetime import datetime, timezone
@@ -451,17 +552,6 @@ class EngineRuntime:
             from evaluation.report import RuntimeEvaluationArtifact
 
             export_stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            telemetry = {
-                "load_documents_seconds": round(load_documents_seconds, 3),
-                "indexing_seconds": round(indexing_seconds, 3),
-                "total_query_seconds": round(total_query_seconds, 3),
-                "ram_before_mb": round(ram_before_mb, 1),
-                "ram_after_load_mb": round(ram_after_load_mb, 1),
-                "ram_after_index_mb": round(ram_after_index_mb, 1),
-                "query_latency_avg_ms": round(avg_latency_ms, 3),
-                "query_latency_p50_ms": round(p50_latency_ms, 3),
-                "query_latency_p95_ms": round(p95_latency_ms, 3),
-            }
             artifact = RuntimeEvaluationArtifact.from_runtime_run(
                 mode=self._mode,
                 dataset_name=dataset_name,
@@ -477,6 +567,7 @@ class EngineRuntime:
                 timestamp=export_stamp,
                 telemetry=telemetry,
                 enable_prf=self._cfg.enable_prf,
+                evaluation_provenance=provenance.to_metadata(),
             )
             output_dir = Path(self._cfg.output_dir or config.METRICS_DIR)
             artifact_paths = artifact.save(output_dir)
@@ -550,6 +641,69 @@ class EngineRuntime:
     # ------------------------------------------------------------------
     # Utilities
     # ------------------------------------------------------------------
+
+    def _dataset_provenance_metadata(self, dataset_name: str) -> dict[str, str]:
+        split_info = config.OFFICIAL_EVALUATION_SPLITS.get(dataset_name, {})
+        return {
+            "dataset": dataset_name,
+            "evaluation_split": split_info.get("split", "unknown"),
+            "query_source": split_info.get("query_source", ""),
+            "qrel_source": split_info.get("qrel_source", ""),
+        }
+
+    def _build_runtime_telemetry(
+        self,
+        *,
+        dataset_name: str,
+        document_count: int,
+        query_count: int,
+        qrel_count: int,
+        cache_telemetry: dict[str, str],
+        load_documents_seconds: float,
+        indexing_seconds: float,
+        ram_before_mb: float,
+        ram_after_load_mb: float,
+        ram_after_index_mb: float,
+        total_query_seconds: float = 0.0,
+        avg_latency_ms: float = 0.0,
+        p50_latency_ms: float = 0.0,
+        p95_latency_ms: float = 0.0,
+    ) -> dict[str, Any]:
+        telemetry: dict[str, Any] = {
+            "document_count": document_count,
+            "query_count": query_count,
+            "qrel_count": qrel_count,
+            "load_documents_seconds": round(load_documents_seconds, 3),
+            "indexing_seconds": round(indexing_seconds, 3),
+            "total_query_seconds": round(total_query_seconds, 3),
+            "ram_before_mb": round(ram_before_mb, 1),
+            "ram_after_load_mb": round(ram_after_load_mb, 1),
+            "ram_after_index_mb": round(ram_after_index_mb, 1),
+            "query_latency_avg_ms": round(avg_latency_ms, 3),
+            "query_latency_p50_ms": round(p50_latency_ms, 3),
+            "query_latency_p95_ms": round(p95_latency_ms, 3),
+            "use_index_cache": self._cfg.use_index_cache,
+            "cache_mode": (
+                "disabled"
+                if not self._cfg.use_index_cache
+                else cache_telemetry.get("cache_mode", "unknown")
+            ),
+            "dataset_provenance": self._dataset_provenance_metadata(dataset_name),
+        }
+        for key, value in cache_telemetry.items():
+            if key != "cache_mode":
+                telemetry[key] = value
+        return telemetry
+
+    def _log_telemetry_summary(self, telemetry: dict[str, Any]) -> None:
+        provenance = telemetry.get("dataset_provenance", {})
+        self._log(
+            f"   Telemetry: docs={telemetry.get('document_count')} "
+            f"queries={telemetry.get('query_count')} "
+            f"qrels={telemetry.get('qrel_count')} "
+            f"cache={telemetry.get('cache_mode')} "
+            f"split={provenance.get('evaluation_split', 'unknown')}"
+        )
 
     def _log(self, message: str) -> None:
         if self._cfg.verbose:

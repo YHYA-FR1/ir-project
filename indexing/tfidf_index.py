@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-import pickle
 from pathlib import Path
 from typing import Any
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 
+from indexing.artifact_io import (
+    artifact_exists,
+    load_compressed_pickle,
+    save_compressed_pickle,
+)
 from indexing.base_index import BaseIndexer
 from utils.schemas import Document, Tokens
+
+TFIDF_ARTIFACT_STEM = "tfidf_index"
 
 
 def _identity_token_analyzer(tokens: list[str]) -> list[str]:
@@ -57,7 +63,7 @@ class TfidfIndex(BaseIndexer):
         self.is_built = True
 
     def save(self, path: Path) -> None:
-        """Persist the TF-IDF index to disk."""
+        """Persist the TF-IDF index to disk as a compressed artifact."""
         if not self.is_built:
             raise ValueError("Cannot save an index before build() is called")
 
@@ -69,13 +75,14 @@ class TfidfIndex(BaseIndexer):
             "document_vectors": self.document_vectors,
             "vectorizer": self._vectorizer,
         }
-        with (path / "tfidf_index.pkl").open("wb") as file:
-            pickle.dump(payload, file)
+        save_compressed_pickle(path / TFIDF_ARTIFACT_STEM, payload)
 
     def load(self, path: Path) -> None:
         """Load a previously saved TF-IDF index from disk."""
-        with (path / "tfidf_index.pkl").open("rb") as file:
-            payload = pickle.load(file)
+        if not artifact_exists(path, stem=TFIDF_ARTIFACT_STEM):
+            raise FileNotFoundError(f"TF-IDF cache artifact missing under {path}")
+
+        payload = load_compressed_pickle(path / TFIDF_ARTIFACT_STEM)
 
         self.doc_ids = payload["doc_ids"]
         self.inverted_index = payload["inverted_index"]

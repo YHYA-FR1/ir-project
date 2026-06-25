@@ -468,7 +468,16 @@ def _validate_e2e(
         issues.append(f"Only {processed}/{QUERY_LIMIT} queries completed")
 
     eval_qrels = {qid: qrels[qid] for qid in run_results if qid in qrels}
-    metrics = evaluator.evaluate(run_results, eval_qrels, k=TOP_K)
+    from evaluation.integrity import prepare_official_evaluation
+
+    bundle = prepare_official_evaluation(
+        dataset_name=config.DATASET_NAME,
+        queries=queries[:QUERY_LIMIT],
+        qrels=qrels,
+        run_results=run_results,
+        documents_count=len(documents),
+    )
+    metrics = evaluator.evaluate(bundle.run_results, bundle.qrels, k=TOP_K)
 
     if not isinstance(metrics, dict):
         issues.append("Evaluation did not return dict")
@@ -540,7 +549,16 @@ def run_integration_check() -> IntegrationReport:
             query.text, top_k=TOP_K
         )
     eval_qrels = {qid: qrels[qid] for qid in eval_run if qid in qrels}
-    report.add(_validate_evaluation(eval_run, eval_qrels))
+    from evaluation.integrity import prepare_official_evaluation
+
+    bundle = prepare_official_evaluation(
+        dataset_name=config.DATASET_NAME,
+        queries=queries[:QUERY_LIMIT],
+        qrels=qrels,
+        run_results=eval_run,
+        documents_count=len(documents),
+    )
+    report.add(_validate_evaluation(bundle.run_results, bundle.qrels))
 
     report.add(_validate_logical_consistency(retrievers, sample_query))
     report.add(_validate_e2e(documents, queries, qrels, retrievers))

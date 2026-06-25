@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import config
+from dataset.document_store.factory import get_document_store
 from dataset.loader import DatasetLoadError, load_documents, load_queries
 from retrieval.stub_retriever import StubRetriever
 from runtime.interactive_search import (
@@ -147,8 +148,25 @@ class IRWebService:
         self._engine_holder: Any = None
         self._state: IndexedState | None = None
         self._runtime_cfg: RuntimeConfig | None = None
+        self._document_store = get_document_store()
+
+    def _lookup_in_document_store(
+        self,
+        doc_id: str,
+        dataset_name: str | None,
+    ) -> Document | None:
+        if self._document_store is None:
+            return None
+        try:
+            return self._document_store.get_by_id(
+                doc_id,
+                dataset_name=dataset_name,
+            )
+        except Exception:
+            return None
 
     def _resolve_document(self, doc_id: str) -> Document | None:
+        dataset_name = self._state.dataset if self._state else None
         if self._session is not None:
             doc = self._session.doc_map.get(doc_id)
             if doc is not None:
@@ -159,6 +177,10 @@ class IRWebService:
             if doc is not None:
                 return doc
             documents = self._stub_documents
+
+        store_doc = self._lookup_in_document_store(doc_id, dataset_name)
+        if store_doc is not None:
+            return store_doc
 
         normalized = str(doc_id)
         for candidate in documents:
