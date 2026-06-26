@@ -357,13 +357,20 @@ Runtime flags: `RuntimeConfig.use_index_cache`, `invalidate_index_cache`.
 
 RAG does **not** replace `SearchEngine`. It retrieves through the existing router, then generates an answer via an LLM provider.
 
+RAG supports **chunk-level** retrieval (default) via a dedicated vector index, or **document-level** fallback through `SearchEngine`.
+
 ```mermaid
 flowchart TB
   U[User question] --> RS[RAGService]
-  RS --> SE[SearchEngine]
-  SE --> R[Retriever TF-IDF / BM25 / Embedding / Hybrid]
-  R --> TOP[Top-K documents]
+  RS --> MODE{retrieval_mode}
+  MODE -->|chunk| CR[ChunkRetriever]
+  CR --> VS[Vector Store]
+  MODE -->|document| SE[SearchEngine]
+  SE --> R[TF-IDF / BM25 / Embedding / Hybrid]
+  VS --> TOP[Top-K chunks]
+  R --> TOPD[Top-K documents]
   TOP --> CB[ContextBuilder]
+  TOPD --> CB
   CB --> PB[PromptBuilder]
   PB --> LLM[LLMProvider Ollama or Mock]
   LLM --> ANS[Answer + citations]
@@ -371,6 +378,11 @@ flowchart TB
 
 | Module | Role |
 |--------|------|
+| `rag/chunking.py` | Indexing-time chunk split + overlap |
+| `rag/chunk_embedder.py` | Sentence-transformer encoding per chunk |
+| `rag/vector_store.py` | Chunk vector store (numpy / optional FAISS) |
+| `rag/chunk_retriever.py` | Semantic search over indexed chunks |
+| `indexing/rag_chunk_cache.py` | Persist / warm-load chunk indexes |
 | `rag/rag_service.py` | Orchestrates retrieve → context → generate |
 | `rag/llm_provider.py` | `OllamaProvider`, `MockLLMProvider` |
 | `rag/context_builder.py` | Bounded context + snippets |
@@ -393,7 +405,7 @@ flowchart TB
 | Component | Evidence |
 |-----------|----------|
 | RAG as a retriever model | RAG composes `SearchEngine` + LLM; not in `MODEL_NAMES` |
-| Separate embedding index layer | Vectors live in `EmbeddingRetriever` + cache files |
+| Separate embedding index layer | Document vectors in `EmbeddingRetriever`; chunk vectors in `rag/vector_store` |
 | `FusionRanker` as fusion owner | Deprecated; real logic in `hybrid_retriever.py` |
 | UI in `main.py` | UI is a separate process (`python -m ui`) |
 | Complex agent / tool loops | RAG uses lightweight `ChatSession` memory only |

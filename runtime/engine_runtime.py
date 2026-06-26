@@ -275,6 +275,7 @@ def execute_query_search(
             retriever=retriever,
             documents=documents,
             preprocessing=preprocessing,
+            engine=engine,
         )
         if prf_context is None:
             prf_context = built_prf
@@ -512,6 +513,7 @@ class EngineRuntime:
                 retriever=retriever,
                 documents=doc_map,
                 preprocessing=preprocessing,
+                engine=engine,
             )
         if prf_state.pipeline_active and prf_context is None:
             prf_context = build_prf_context_for_model(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from query_refinement.base import ExpandedQuery
+from query_refinement.refinement_config import RefinementConfig
 
 _RULE_STEPS = frozenset(
     {
@@ -22,6 +23,69 @@ _STAGE_STEP_TO_FIELD = {
     "prf_expansion": "after_prf",
 }
 
+_USER_FACING_STEP_LABELS = {
+    "spell_correction": "Spell Correction",
+    "wordnet_expansion": "WordNet Expansion",
+    "embedding_semantic_expansion": "Embedding Expansion",
+    "prf_expansion": "Pseudo-Relevance Feedback (PRF)",
+}
+
+_ORDERED_UI_STAGES: tuple[tuple[str, str, str], ...] = (
+    ("spell_correction", "Spell Correction", "enable_spell_correction"),
+    ("wordnet_expansion", "WordNet Expansion", "wordnet_expansion_enabled"),
+    ("embedding_semantic_expansion", "Embedding Expansion", "embedding_expansion_enabled"),
+    ("prf_expansion", "Pseudo-Relevance Feedback (PRF)", "prf_expansion_enabled"),
+)
+
+
+def _stage_enabled(refinement_config: RefinementConfig, flag_name: str) -> bool:
+    attr = getattr(refinement_config, flag_name)
+    if callable(attr):
+        return bool(attr())
+    return bool(attr)
+
+
+def enrich_trace_expansion_stages(
+    trace: dict[str, Any],
+    refinement_config: RefinementConfig,
+) -> dict[str, Any]:
+    """Keep only enabled UI stages, in pipeline order."""
+    step_by_name = {step["name"]: step for step in trace.get("steps", [])}
+    stages: list[dict[str, Any]] = []
+    current = trace.get("original", "")
+
+    for step_id, label, flag_name in _ORDERED_UI_STAGES:
+        if not _stage_enabled(refinement_config, flag_name):
+            continue
+
+        step = step_by_name.get(step_id)
+        if step is not None:
+            current = step.get("after") or current
+            stages.append(
+                {
+                    "id": step_id,
+                    "label": label,
+                    "before": step.get("before", current),
+                    "after": current,
+                    "query": current,
+                    "changed": step.get("before") != step.get("after"),
+                }
+            )
+        else:
+            stages.append(
+                {
+                    "id": step_id,
+                    "label": label,
+                    "before": current,
+                    "after": current,
+                    "query": current,
+                    "changed": False,
+                }
+            )
+
+    trace["expansion_stages"] = stages
+    return trace
+
 
 def build_refinement_trace(
     original_text: str,
@@ -38,6 +102,7 @@ def build_refinement_trace(
         "after_prf": original_text,
         "final": original_text,
         "steps": [],
+        "expansion_stages": [],
     }
 
     source = final_refined or pre_refined
@@ -71,11 +136,8 @@ def build_refinement_trace(
 
 def format_refinement_log_lines(trace: dict[str, Any]) -> list[str]:
     """Human-readable log lines for runtime / CLI output."""
-    return [
-        f"  Original query           : {trace['original']}",
-        f"  After rule-based         : {trace['after_rule_based']}",
-        f"  After WordNet expansion  : {trace['after_wordnet']}",
-        f"  After embedding expansion: {trace['after_embedding']}",
-        f"  After PRF expansion      : {trace['after_prf']}",
-        f"  Final search query       : {trace['final']}",
-    ]
+    lines = [f"  Original query           : {trace['original']}"]
+    for stage in trace.get("expansion_stages", []):
+        lines.append(f"  {stage['label']:<25}: {stage.get('query', stage.get('after', ''))}")
+    lines.append(f"  Final search query       : {trace['final']}")
+    return lines

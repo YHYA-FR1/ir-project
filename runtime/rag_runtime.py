@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from indexing.rag_chunk_cache import build_rag_chunk_store
 from query_refinement.query_refiner import create_query_refiner
+from rag.chunk_retriever import ChunkRetriever
 from rag.llm_provider import LLMProvider, create_llm_provider
 from rag.models import ChatMessage, ChatSession, RAGConfig, RAGResponse
 from rag.rag_service import RAGService, create_rag_service
+from rag.vector_store import ChunkVectorStore
 from runtime.interactive_search import IndexedSession, refinement_config_for_search
 from runtime.interactive_search import RefinementOptions, SearchMode
 from runtime.engine_runtime import execute_query_search
@@ -29,9 +32,52 @@ def rag_config_from_runtime(cfg: RuntimeConfig) -> RAGConfig:
         max_context_chunks=cfg.rag_max_context_chunks,
         max_context_length=cfg.rag_max_context_length,
         chunk_size=project_config.RAG.get("chunk_size", 800),
+        chunk_overlap=getattr(cfg, "rag_chunk_overlap", project_config.RAG_CHUNK_OVERLAP),
         max_tokens=project_config.RAG.get("max_tokens", 256),
+        retrieval_mode=getattr(
+            cfg,
+            "rag_retrieval_mode",
+            project_config.RAG_RETRIEVAL_MODE,
+        ),
         ollama_base_url=cfg.rag_ollama_base_url,
     )
+
+
+def build_rag_chunk_index_for_session(
+    session: IndexedSession,
+    *,
+    force_rebuild: bool = False,
+    use_hash_encoder: bool = False,
+) -> dict[str, Any]:
+    """Chunk, embed, and persist the corpus for chunk-level RAG retrieval."""
+    store, telemetry = build_rag_chunk_store(
+        session.documents,
+        dataset_name=session.runtime_cfg.dataset_name,
+        force_rebuild=force_rebuild,
+        use_hash_encoder=use_hash_encoder,
+    )
+    session.chunk_vector_store = store
+    return telemetry
+
+
+def get_chunk_vector_store(session: IndexedSession) -> ChunkVectorStore | None:
+    if session.chunk_vector_store is not None and session.chunk_vector_store.is_ready():
+        return session.chunk_vector_store
+    store, _ = build_rag_chunk_store(
+        session.documents,
+        dataset_name=session.runtime_cfg.dataset_name,
+    )
+    if store.is_ready():
+        session.chunk_vector_store = store
+        return store
+    return None
+
+
+def _resolve_chunk_retriever(session: IndexedSession) -> ChunkRetriever | None:
+    store = get_chunk_vector_store(session)
+    if store is None:
+        return None
+    return ChunkRetriever(store)
 
 
 def build_rag_service_for_session(
@@ -41,6 +87,8 @@ def build_rag_service_for_session(
     rag_config: RAGConfig | None = None,
     llm_provider: LLMProvider | None = None,
     retriever_model: str | None = None,
+    search_mode: SearchMode = "basic",
+    refinement_options: RefinementOptions | None = None,
 ) -> RAGService:
     """Create a ``RAGService`` bound to an indexed UI/runtime session."""
     model = retriever_model or session.runtime_cfg.model
@@ -55,6 +103,15 @@ def build_rag_service_for_session(
         base_url=rag_cfg.ollama_base_url,
         max_tokens=rag_cfg.max_tokens,
     )
+
+    chunk_retriever = None
+    if rag_cfg.retrieval_mode == "chunk":
+        chunk_retriever = _resolve_chunk_retriever(session)
+        if chunk_retriever is None:
+            raise RuntimeError(
+                "RAG chunk index is not ready. Build the RAG chunk index first."
+            )
+
     return create_rag_service(
         engine=session.engine,
         model=model,
@@ -64,9 +121,12 @@ def build_rag_service_for_session(
         search_fn=_make_search_fn(
             session,
             model=model,
-            search_mode="basic",
-            refinement_options=RefinementOptions(),
-        ),
+            search_mode=search_mode,
+            refinement_options=refinement_options or RefinementOptions(),
+        )
+        if rag_cfg.retrieval_mode == "document"
+        else None,
+        chunk_retriever=chunk_retriever,
     )
 
 
@@ -89,22 +149,14 @@ def run_rag_chat(
         base_url=rag_config.ollama_base_url,
         max_tokens=rag_config.max_tokens,
     )
-    search_fn = None
-    if use_runtime_search:
-        search_fn = _make_search_fn(
-            session,
-            model=model,
-            search_mode=search_mode,
-            refinement_options=refinement_options or RefinementOptions(),
-        )
 
-    service = create_rag_service(
-        engine=session.engine,
-        model=model,
-        documents=session.doc_map,
-        config=rag_config,
+    service = build_rag_service_for_session(
+        session,
+        rag_config=rag_config,
         llm_provider=provider,
-        search_fn=search_fn,
+        retriever_model=model,
+        search_mode=search_mode if use_runtime_search else "basic",
+        refinement_options=refinement_options,
     )
 
     history = chat_session.recent_messages(rag_config.max_history_messages)
@@ -117,7 +169,11 @@ def run_rag_chat(
     chat_session.add_assistant_message(
         response.answer,
         sources=response.sources,
-        metadata={"model": model, "provider": response.provider},
+        metadata={
+            "model": model,
+            "provider": response.provider,
+            "retrieval_mode": rag_config.retrieval_mode,
+        },
     )
     return response
 
@@ -156,6 +212,7 @@ def _make_search_fn(
                 retriever=active_retriever,
                 documents=session.doc_map,
                 preprocessing=session.preprocessing,
+                engine=session.engine,
             )
 
         return execute_query_search(

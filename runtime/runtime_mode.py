@@ -76,6 +76,8 @@ class RuntimeConfig:
     rag_max_context_chunks: int = config.RAG_MAX_CONTEXT_CHUNKS
     rag_max_context_length: int = config.RAG_MAX_CONTEXT_LENGTH
     rag_ollama_base_url: str = config.RAG.get("ollama_base_url", "http://localhost:11434")
+    rag_retrieval_mode: str = config.RAG_RETRIEVAL_MODE
+    rag_chunk_overlap: int = config.RAG_CHUNK_OVERLAP
 
     def effective_doc_limit(self) -> int | None:
         """Return the active document limit (user override, else mode default)."""

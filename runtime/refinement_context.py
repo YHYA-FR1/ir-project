@@ -13,17 +13,47 @@ from runtime.prf_mode import build_prf_context_for_model
 from utils.schemas import Document
 
 
+def resolve_embedding_encoder_retriever(
+    retriever: Any | None,
+    engine: Any | None = None,
+) -> Any | None:
+    """Pick an encoder for Phase 4 expansion (primary, hybrid leg, or registry)."""
+    if retriever is not None and hasattr(retriever, "_encode"):
+        return retriever
+
+    if retriever is not None:
+        hybrid_emb = getattr(retriever, "_embedding_retriever", None)
+        if hybrid_emb is not None and hasattr(hybrid_emb, "_encode"):
+            return hybrid_emb
+
+    if engine is not None:
+        try:
+            import config as app_config
+
+            emb_name = app_config.MODEL_NAMES.get("embedding", "embedding")
+            if hasattr(engine, "is_registered") and engine.is_registered(emb_name):
+                candidate = engine.get_retriever(emb_name)
+                if hasattr(candidate, "_encode"):
+                    return candidate
+        except Exception:
+            return None
+
+    return None
+
+
 def build_embedding_context_for_corpus(
     documents: dict[str, Document],
     preprocessing: PreprocessingManager,
     *,
     retriever: Any | None = None,
+    engine: Any | None = None,
 ) -> EmbeddingExpansionContext:
     """Build corpus vocabulary + encoder for Phase 4 semantic expansion."""
     from retrieval.embedding_retriever import EmbeddingRetriever
 
-    if retriever is not None and hasattr(retriever, "_encode"):
-        encode = retriever._encode
+    encoder_retriever = resolve_embedding_encoder_retriever(retriever, engine=engine)
+    if encoder_retriever is not None:
+        encode = encoder_retriever._encode
     else:
         emb_retriever = EmbeddingRetriever(
             list(documents.values()),
@@ -53,6 +83,7 @@ def build_refinement_runtime_context(
     retriever: Any,
     documents: dict[str, Document],
     preprocessing: PreprocessingManager,
+    engine: Any | None = None,
 ) -> tuple[Any | None, Any | None]:
     """Return ``(runtime_context, prf_context)`` for ``execute_enhanced_query``."""
     embedding_context = None
@@ -62,6 +93,7 @@ def build_refinement_runtime_context(
                 documents,
                 preprocessing,
                 retriever=retriever,
+                engine=engine,
             )
         except Exception:
             embedding_context = None

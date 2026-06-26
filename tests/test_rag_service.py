@@ -104,6 +104,7 @@ def test_rag_service_retrieve_uses_search_fn(mock_search_results) -> None:
         documents={},
         search_fn=lambda q, k: mock_search_results,
         llm_provider=MockLLMProvider(),
+        config=RAGConfig(retrieval_mode="document"),
     )
     results = service.retrieve("python", top_k=2)
     assert len(results) == 2
@@ -118,7 +119,7 @@ def test_rag_service_answer_returns_sources(
         documents=rag_documents,
         search_fn=lambda q, k: mock_search_results,
         llm_provider=MockLLMProvider(),
-        config=RAGConfig(top_k=2, max_context_chunks=2),
+        config=RAGConfig(top_k=2, max_context_chunks=2, retrieval_mode="document"),
     )
     response = service.answer("Tell me about Python")
     assert response.answer
@@ -134,6 +135,7 @@ def test_rag_service_uses_search_engine(rag_documents, mock_search_results) -> N
         model="tfidf",
         documents=rag_documents,
         llm_provider=MockLLMProvider(),
+        config=RAGConfig(retrieval_mode="document"),
     )
     service.retrieve("python", top_k=2)
     engine.search.assert_called_once_with("python", model="tfidf", top_k=2)
@@ -145,6 +147,7 @@ def test_rag_service_empty_query() -> None:
         documents={},
         search_fn=lambda q, k: [],
         llm_provider=MockLLMProvider(),
+        config=RAGConfig(retrieval_mode="document"),
     )
     response = service.answer("   ")
     assert "empty" in response.metadata.get("status", "")

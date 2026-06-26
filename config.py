@@ -61,6 +61,7 @@ MODELS_DIR = PROJECT_ROOT / "models"
 TFIDF_MODEL_DIR = MODELS_DIR / "tfidf"
 BM25_MODEL_DIR = MODELS_DIR / "bm25"
 EMBEDDINGS_MODEL_DIR = MODELS_DIR / "embeddings"
+RAG_CHUNK_INDEX_DIR = MODELS_DIR / "rag_chunks"
 MODELS_CACHE_DIR = MODELS_DIR / "cache"
 
 # Evaluation artifact paths
@@ -117,19 +118,19 @@ HYBRID_PARAMS = {
 }
 
 # Advanced query refinement toggles (overridable per RuntimeConfig / UI enhanced mode)
-ENABLE_WORDNET_EXPANSION = False
-ENABLE_EMBEDDING_EXPANSION = False
-ENABLE_PRF = False
+ENABLE_WORDNET_EXPANSION = True
+ENABLE_EMBEDDING_EXPANSION = True
+ENABLE_PRF = True
 
-# Query refinement: Phase 1 (static) + optional Phase 2 (WordNet) + optional Phase 4 (embedding) + optional Phase 3 (PRF)
+# Query refinement: Phase 1 (static) + Phase 2 (WordNet) + Phase 4 (embedding) + Phase 3 (PRF)
 QUERY_REFINEMENT = {
     "enable_spell_correction": True,
     "enable_synonym_expansion": False,
     "enable_wordnet_expansion": ENABLE_WORDNET_EXPANSION,
     "enable_embedding_expansion": ENABLE_EMBEDDING_EXPANSION,
     "enable_prf": ENABLE_PRF,
-    "synonym_source": "static",
-    "enable_rewriting": True,
+    "synonym_source": "wordnet",
+    "enable_rewriting": False,
     "max_expansions": 2,
     "max_expansions_per_token": 1,
     "lowercase": True,
@@ -159,7 +160,11 @@ RAG_TOP_K = 5
 RAG_MAX_CONTEXT_CHUNKS = 3
 RAG_MAX_CONTEXT_LENGTH = 2000
 RAG_CHUNK_SIZE = 600
+RAG_CHUNK_OVERLAP = 64
 RAG_MAX_TOKENS = 256
+RAG_RETRIEVAL_MODE = "chunk"  # "chunk" (vector store) | "document" (SearchEngine)
+RAG_VECTOR_STORE = "numpy"  # "numpy" | "faiss" (optional faiss-cpu)
+RAG_CHUNK_EMBEDDING_MODEL = EMBEDDING_MODEL_NAME
 
 RAG = {
     "enabled": ENABLE_RAG,
@@ -169,7 +174,12 @@ RAG = {
     "max_context_chunks": RAG_MAX_CONTEXT_CHUNKS,
     "max_context_length": RAG_MAX_CONTEXT_LENGTH,
     "chunk_size": RAG_CHUNK_SIZE,
+    "chunk_overlap": RAG_CHUNK_OVERLAP,
     "max_tokens": RAG_MAX_TOKENS,
+    "retrieval_mode": RAG_RETRIEVAL_MODE,
+    "vector_store": RAG_VECTOR_STORE,
+    "chunk_embedding_model": RAG_CHUNK_EMBEDDING_MODEL,
+    "chunk_index_dir": str(RAG_CHUNK_INDEX_DIR),
     "ollama_base_url": "http://localhost:11434",
     "include_conversation_history": True,
     "max_history_messages": 6,

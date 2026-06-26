@@ -70,7 +70,9 @@ class RAGConfig:
     max_context_chunks: int = 5
     max_context_length: int = 4000
     chunk_size: int = 800
+    chunk_overlap: int = 64
     max_tokens: int = 256
+    retrieval_mode: str = "chunk"  # "chunk" | "document"
     ollama_base_url: str = "http://localhost:11434"
     include_conversation_history: bool = True
     max_history_messages: int = 6
@@ -88,7 +90,9 @@ class RAGConfig:
             max_context_chunks=rag.get("max_context_chunks", 5),
             max_context_length=rag.get("max_context_length", 4000),
             chunk_size=rag.get("chunk_size", 800),
+            chunk_overlap=rag.get("chunk_overlap", 64),
             max_tokens=rag.get("max_tokens", 256),
+            retrieval_mode=rag.get("retrieval_mode", "chunk"),
             ollama_base_url=rag.get("ollama_base_url", "http://localhost:11434"),
             include_conversation_history=rag.get("include_conversation_history", True),
             max_history_messages=rag.get("max_history_messages", 6),

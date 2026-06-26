@@ -17,7 +17,10 @@ from pipeline.prf_orchestration import (
 from query_refinement.base import ExpandedQuery
 from query_refinement.prf_expander import PRFExpansionResult
 from query_refinement.query_refiner import QueryRefinerService
-from query_refinement.refinement_logging import build_refinement_trace
+from query_refinement.refinement_logging import (
+    build_refinement_trace,
+    enrich_trace_expansion_stages,
+)
 from query_refinement.runtime_context import RefinementRuntimeContext
 from runtime.refinement_context import resolve_prf_retriever
 from utils.schemas import Query, SearchResult
@@ -88,7 +91,10 @@ def execute_enhanced_query(
 
     refined = refiner.refine(query, context=runtime_context)
     results = search(refined.query.text, top_k)
-    trace = build_refinement_trace(query.text, pre_refined=refined)
+    trace = enrich_trace_expansion_stages(
+        build_refinement_trace(query.text, pre_refined=refined),
+        config,
+    )
     return EnhancedQueryOutcome(
         ranked_results=results,
         refined=refined,
@@ -152,10 +158,13 @@ def _execute_with_prf(
         final_results = search(pre_refined.query.text, top_k)
         second_executed = False
 
-    trace = build_refinement_trace(
-        query.text,
-        pre_refined=pre_refined,
-        final_refined=final_refined,
+    trace = enrich_trace_expansion_stages(
+        build_refinement_trace(
+            query.text,
+            pre_refined=pre_refined,
+            final_refined=final_refined,
+        ),
+        config,
     )
 
     return EnhancedQueryOutcome(

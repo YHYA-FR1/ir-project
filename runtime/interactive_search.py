@@ -16,14 +16,17 @@ from preprocessing.preprocessing_manager import (
 )
 from query_refinement.query_refiner import QueryRefinerService, create_query_refiner
 from query_refinement.refinement_config import RefinementConfig
-from query_refinement.refinement_logging import build_refinement_trace
+from query_refinement.refinement_logging import (
+    build_refinement_trace,
+    enrich_trace_expansion_stages,
+)
 from ranking.ranking_service import RankingService
 from ranking.score_ranker import ScoreRanker
 from runtime.document_resolution import (
     DocumentResolutionLayer,
     create_document_resolution_layer,
 )
-from runtime.engine_runtime import build_retriever, execute_query_search
+from runtime.engine_runtime import build_retriever
 from runtime.prf_mode import (
     apply_prf_support_to_config,
     format_prf_skip_note,
@@ -44,11 +47,9 @@ class RefinementOptions:
     """Search-time refinement toggles collected by the UI."""
 
     spell_correction: bool = True
-    synonym_expansion: bool = False
-    query_reformulation: bool = True
-    enable_wordnet: bool = False
-    enable_embedding: bool = False
-    enable_prf: bool = False
+    enable_wordnet: bool = True
+    enable_embedding: bool = True
+    enable_prf: bool = True
 
 
 @dataclass
@@ -64,6 +65,7 @@ class IndexedSession:
     document_resolver: DocumentResolutionLayer
     preprocessing_profile: str
     ranker: RankingService
+    chunk_vector_store: Any | None = None
 
 
 def runtime_config_from_index_settings(
@@ -162,26 +164,23 @@ def refinement_config_for_search(
     qr = config.QUERY_REFINEMENT
     if search_mode != "enhanced":
         return RefinementConfig(
-            enable_spell_correction=False,
+            enable_spell_correction=options.spell_correction,
             enable_synonym_expansion=False,
+            synonym_source="static",
             enable_rewriting=False,
             enable_prf=False,
             enable_wordnet_expansion=False,
             enable_embedding_expansion=False,
+            max_expansions=qr.get("max_expansions", 2),
+            max_expansions_per_token=qr.get("max_expansions_per_token", 1),
             lowercase=qr.get("lowercase", True),
         )
 
-    synonym_source: Literal["static", "wordnet", "both"] = qr.get(
-        "synonym_source", "static"
-    )
-    if options.enable_wordnet:
-        synonym_source = "both" if options.synonym_expansion else "wordnet"
-
     return RefinementConfig(
         enable_spell_correction=options.spell_correction,
-        enable_synonym_expansion=options.synonym_expansion or options.enable_wordnet,
-        synonym_source=synonym_source,
-        enable_rewriting=options.query_reformulation,
+        enable_synonym_expansion=False,
+        synonym_source="wordnet",
+        enable_rewriting=False,
         enable_wordnet_expansion=options.enable_wordnet,
         enable_embedding_expansion=options.enable_embedding,
         enable_prf=options.enable_prf,
@@ -207,6 +206,46 @@ def refinement_config_for_search(
         ),
         embedding_fallback_to_original=qr.get("embedding_fallback_to_original", True),
     )
+
+
+def _refinement_options_active(
+    search_mode: SearchMode,
+    options: RefinementOptions,
+) -> bool:
+    """True when at least one UI refinement toggle is on for this search mode."""
+    if search_mode == "enhanced":
+        return (
+            options.spell_correction
+            or options.enable_wordnet
+            or options.enable_embedding
+            or options.enable_prf
+        )
+    return options.spell_correction
+
+
+def _finalize_refinement_trace(
+    query_text: str,
+    *,
+    refinement_cfg: RefinementConfig,
+    pre_refined: Any | None = None,
+    final_refined: Any | None = None,
+    existing_trace: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    trace = existing_trace or build_refinement_trace(
+        query_text,
+        pre_refined=pre_refined,
+        final_refined=final_refined,
+    )
+    trace = enrich_trace_expansion_stages(trace, refinement_cfg)
+    if refinement_cfg.enable_spell_correction:
+        from query_refinement.spell_corrector import EnglishLexicon
+
+        if not EnglishLexicon.is_ready():
+            trace["spell_lexicon_warning"] = (
+                "Spell correction is unavailable because the English word list "
+                "could not be loaded. Install nltk and allow internet on first run."
+            )
+    return trace
 
 
 def _refinement_payload(
@@ -265,45 +304,39 @@ def run_interactive_search(
             retriever=session.retriever,
             documents=session.doc_map,
             preprocessing=session.preprocessing,
+            engine=session.engine,
         )
 
-    if search_mode == "basic":
-        ranked = execute_query_search(
-            query,
-            model=model,
-            top_k=top_k,
-            engine=session.engine,
-            query_refiner=refiner,
-            ranker=session.ranker,
-            retriever=session.retriever,
-            prf_state=prf_state,
+    prf_active = should_run_prf_orchestration(prf_state, prf_context)
+    outcome = execute_enhanced_query(
+        query,
+        refiner=refiner,
+        search=lambda text, k: session.engine.search(text, model=model, top_k=k),
+        top_k=top_k,
+        runtime_context=runtime_context,
+        prf_context=prf_context,
+        prf_pipeline_active=prf_active,
+    )
+    ranked = session.ranker.rank(outcome.ranked_results)
+    refined_source = outcome.refined or outcome.pre_refined
+    search_query = (
+        refined_source.query.text if refined_source is not None else original_query
+    )
+    refinement_payload = None
+    if refined_source is not None and _refinement_options_active(
+        search_mode, refinement_options
+    ):
+        trace = _finalize_refinement_trace(
+            original_query,
+            refinement_cfg=refinement_cfg,
+            pre_refined=outcome.pre_refined,
+            final_refined=outcome.refined,
+            existing_trace=outcome.refinement_trace,
         )
-        refinement_payload = None
-        search_query = original_query
-    else:
-        prf_active = should_run_prf_orchestration(prf_state, prf_context)
-        outcome = execute_enhanced_query(
-            query,
-            refiner=refiner,
-            search=lambda text, k: session.engine.search(text, model=model, top_k=k),
-            top_k=top_k,
-            runtime_context=runtime_context,
-            prf_context=prf_context,
-            prf_pipeline_active=prf_active,
+        refinement_payload = _refinement_payload(
+            refined_source,
+            trace=trace,
         )
-        ranked = session.ranker.rank(outcome.ranked_results)
-        search_query = (
-            outcome.refined.query.text
-            if outcome.refined is not None
-            else original_query
-        )
-        refined_source = outcome.refined or outcome.pre_refined
-        refinement_payload = None
-        if refined_source is not None:
-            refinement_payload = _refinement_payload(
-                refined_source,
-                trace=outcome.refinement_trace,
-            )
 
     skip_note = format_prf_skip_note(prf_state)
     meta = {
@@ -339,7 +372,7 @@ def preview_refinement(
     session: IndexedSession | None = None,
 ) -> dict[str, Any]:
     """Preview refinement without executing retrieval (or with session context)."""
-    if search_mode != "enhanced" or not query_text.strip():
+    if not query_text.strip():
         return {
             "original": query_text,
             "refined": query_text,
@@ -368,6 +401,7 @@ def preview_refinement(
             retriever=session.retriever,
             documents=session.doc_map,
             preprocessing=session.preprocessing,
+            engine=session.engine,
         )
         if refinement_cfg.prf_expansion_enabled():
             from pipeline.refinement_execution import context_without_prf_feedback
@@ -375,7 +409,11 @@ def preview_refinement(
             runtime_context = context_without_prf_feedback(runtime_context)
 
     result = refiner.refine(query, context=runtime_context)
-    trace = build_refinement_trace(query_text, pre_refined=result)
+    trace = _finalize_refinement_trace(
+        query_text,
+        refinement_cfg=refinement_cfg,
+        pre_refined=result,
+    )
     payload = _refinement_payload(result, trace=trace)
     payload["trace"] = trace
     return payload

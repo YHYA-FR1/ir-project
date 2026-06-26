@@ -35,10 +35,14 @@ def test_runtime_config_from_index_settings_maps_dataset_and_bm25() -> None:
     assert cfg.bm25_b == 0.4
 
 
-def test_refinement_config_basic_disables_all_phases() -> None:
-    cfg = refinement_config_for_search("basic", RefinementOptions(enable_prf=True))
-    assert not cfg.enable_spell_correction
+def test_refinement_config_basic_honors_phase1_toggles() -> None:
+    cfg = refinement_config_for_search(
+        "basic",
+        RefinementOptions(spell_correction=True, enable_prf=True),
+    )
+    assert cfg.enable_spell_correction
     assert not cfg.enable_prf
+    assert not cfg.wordnet_expansion_enabled()
 
 
 def test_refinement_config_enhanced_passes_prf_toggle() -> None:

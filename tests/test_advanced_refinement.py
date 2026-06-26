@@ -17,7 +17,10 @@ from query_refinement.embedding_expander import SemanticQueryExpander
 from query_refinement.prf_context import PRFContext
 from query_refinement.query_refiner import create_query_refiner
 from query_refinement.refinement_config import RefinementConfig
-from query_refinement.refinement_logging import build_refinement_trace
+from query_refinement.refinement_logging import (
+    build_refinement_trace,
+    enrich_trace_expansion_stages,
+)
 from query_refinement.runtime_context import RefinementRuntimeContext
 from query_refinement.wordnet_expander import WordNetQueryExpander, WordNetResource
 from retrieval.tfidf_retriever import TfidfRetriever
@@ -215,6 +218,24 @@ def test_refinement_trace_propagates_stage_text() -> None:
     assert trace["final"] == "python serpent java"
 
 
+def test_enrich_trace_shows_only_enabled_stages() -> None:
+    from query_refinement.refinement_config import RefinementConfig
+
+    trace = build_refinement_trace("teh serach", pre_refined=None)
+    cfg = RefinementConfig(
+        enable_spell_correction=True,
+        enable_synonym_expansion=False,
+        enable_rewriting=False,
+        enable_wordnet_expansion=False,
+        enable_embedding_expansion=False,
+        enable_prf=False,
+    )
+    enriched = enrich_trace_expansion_stages(trace, cfg)
+    assert len(enriched["expansion_stages"]) == 1
+    assert enriched["expansion_stages"][0]["label"] == "Spell Correction"
+    assert enriched["expansion_stages"][0]["changed"] is False
+
+
 def test_refinement_config_enhanced_enables_wordnet_and_embedding() -> None:
     cfg = refinement_config_for_search(
         "enhanced",
@@ -227,6 +248,39 @@ def test_refinement_config_enhanced_enables_wordnet_and_embedding() -> None:
     assert cfg.wordnet_expansion_enabled()
     assert cfg.embedding_expansion_enabled()
     assert cfg.prf_expansion_enabled()
+
+
+def test_refinement_options_defaults_enable_full_pipeline() -> None:
+    cfg = refinement_config_for_search("enhanced", RefinementOptions())
+    assert cfg.enable_spell_correction
+    assert not cfg.enable_rewriting
+    assert not cfg.static_expansion_enabled()
+    assert cfg.wordnet_expansion_enabled()
+    assert cfg.embedding_expansion_enabled()
+    assert cfg.prf_expansion_enabled()
+    assert cfg.synonym_source == "wordnet"
+
+
+def test_resolve_embedding_encoder_uses_registered_embedding_retriever() -> None:
+    from runtime.refinement_context import resolve_embedding_encoder_retriever
+    from retrieval.bm25_retriever import BM25Retriever
+    from retrieval.embedding_retriever import EmbeddingRetriever
+    from search_engine.search_service import SearchEngine
+
+    docs = [
+        Document(doc_id="d1", title="t", text="alpha beta"),
+        Document(doc_id="d2", title="t", text="gamma delta"),
+    ]
+    preprocessing = create_preprocessing_manager("integrated")
+    bm25 = BM25Retriever(docs, text_profile=preprocessing.lexical)
+    embedding = EmbeddingRetriever(docs, text_profile=preprocessing.embedding)
+    engine = SearchEngine(
+        retrievers={"bm25": bm25, "embedding": embedding},
+        default_model="bm25",
+    )
+
+    resolved = resolve_embedding_encoder_retriever(bm25, engine=engine)
+    assert resolved is embedding
 
 
 def test_refinement_config_basic_disables_advanced_stages() -> None:

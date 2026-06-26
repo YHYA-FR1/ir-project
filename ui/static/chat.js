@@ -210,6 +210,41 @@ async function ensureSession() {
   return state.sessionId;
 }
 
+function syncRetrievalModeUi() {
+  const mode = $('#ragRetrievalMode')?.value || 'chunk';
+  const docGroup = $('#documentRetrieverGroup');
+  if (docGroup) docGroup.hidden = mode !== 'document';
+  const label = $('#ragModelLabel');
+  if (label) {
+    label.textContent = mode === 'chunk'
+      ? 'Chunk'
+      : ($('#ragRetriever')?.value || 'tfidf').toUpperCase();
+  }
+}
+
+async function buildRagChunkIndex() {
+  const btn = $('#buildRagIndexBtn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Building…';
+  }
+  try {
+    const data = await api('/api/rag/index', {
+      method: 'POST',
+      body: JSON.stringify({ force_rebuild: false }),
+    });
+    toast(`RAG chunk index ready (${data.chunk_count} chunks)`, 'success');
+    await refreshStatus();
+  } catch (err) {
+    toast(err.message, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = 'Build RAG Chunk Index';
+    }
+  }
+}
+
 async function refreshStatus() {
   try {
     const [status, rag] = await Promise.all([
@@ -219,10 +254,26 @@ async function refreshStatus() {
     $('#ragIndexStatus').textContent = status.indexed
       ? `${status.doc_count?.toLocaleString?.() || status.doc_count} docs`
       : 'Not built — build index on main page';
+    if (rag.retrieval_mode && $('#ragRetrievalMode')) {
+      $('#ragRetrievalMode').value = rag.retrieval_mode;
+    }
+    syncRetrievalModeUi();
+
+    const chunkMeta = $('#ragChunkMeta');
+    const chunkStatus = $('#ragChunkStatus');
+    if (rag.rag_chunk_index_ready) {
+      const count = rag.rag_chunk_count?.toLocaleString?.() || rag.rag_chunk_count;
+      if (chunkMeta) chunkMeta.textContent = `Chunk index: ready (${count} chunks, ${rag.vector_store} store)`;
+      if (chunkStatus) chunkStatus.textContent = `${count} chunks`;
+    } else {
+      if (chunkMeta) chunkMeta.textContent = 'Chunk index: not built — click Build RAG Chunk Index';
+      if (chunkStatus) chunkStatus.textContent = 'Not built';
+    }
+
     if (status.indexed && status.model) {
       $('#ragRetriever').value = status.model;
-      $('#ragModelLabel').textContent = status.model.toUpperCase();
     }
+    syncRetrievalModeUi();
     if (rag.available_retrievers?.length) {
       const select = $('#ragRetriever');
       if (select) {
@@ -240,9 +291,6 @@ async function refreshStatus() {
         ollamaEl.textContent =
           `LLM: Ollama not reachable at ${rag.ollama_base_url}. Run: ollama serve && ollama pull ${rag.model}`;
       }
-    }
-    if ($('#useMockLlm') && rag.default_use_mock_llm === false) {
-      $('#useMockLlm').checked = false;
     }
 
     if (!rag.indexed) {
@@ -301,7 +349,8 @@ async function sendMessage(event) {
       session_id: state.sessionId,
       message,
       retriever_model: $('#ragRetriever').value,
-      use_mock_llm: $('#useMockLlm').checked,
+      retrieval_mode: $('#ragRetrievalMode')?.value || 'chunk',
+      use_mock_llm: false,
       top_k: parseInt($('#ragTopK').value, 10) || 5,
       stream: $('#streamAnswers').checked,
     };
@@ -343,7 +392,7 @@ async function sendMessage(event) {
       bodyEl.classList.remove('chat-message-streaming');
       renderSources(data);
     }
-    $('#ragModelLabel').textContent = $('#ragRetriever').value.toUpperCase();
+    syncRetrievalModeUi();
   } catch (err) {
     removeAssistantLoading();
     toast(err.message, 'error');
@@ -363,8 +412,12 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#chatForm')?.addEventListener('submit', sendMessage);
   $('#newChatBtn')?.addEventListener('click', newChat);
   $('#clearChatBtn')?.addEventListener('click', clearChat);
+  $('#buildRagIndexBtn')?.addEventListener('click', buildRagChunkIndex);
+  $('#ragRetrievalMode')?.addEventListener('change', syncRetrievalModeUi);
   $('#ragRetriever')?.addEventListener('change', () => {
-    $('#ragModelLabel').textContent = $('#ragRetriever').value.toUpperCase();
+    if ($('#ragRetrievalMode')?.value === 'document') {
+      $('#ragModelLabel').textContent = $('#ragRetriever').value.toUpperCase();
+    }
   });
 
   refreshStatus();

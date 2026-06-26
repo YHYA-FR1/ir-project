@@ -425,8 +425,8 @@ def validate_prf_runtime_mode() -> None:
         raise ValueError("should_run_prf_orchestration must be False when disabled")
 
     defaults = refinement_config_from_defaults()
-    if defaults.prf_expansion_enabled():
-        raise ValueError("Default refinement config must keep PRF off (opt-in)")
+    if not defaults.prf_expansion_enabled():
+        raise ValueError("Default refinement config must enable PRF")
 
 
 def validate_all_contracts() -> None:

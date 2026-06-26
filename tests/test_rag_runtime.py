@@ -18,7 +18,7 @@ def test_build_rag_service_for_session(mock_documents) -> None:
     session = build_indexed_session(cfg, mock_documents)
     service = build_rag_service_for_session(
         session,
-        rag_config=RAGConfig(provider="mock", top_k=3),
+        rag_config=RAGConfig(provider="mock", top_k=3, retrieval_mode="document"),
         llm_provider=MockLLMProvider(),
     )
     results = service.retrieve("python programming", top_k=3)
@@ -34,7 +34,7 @@ def test_run_rag_chat_updates_session(mock_documents) -> None:
         session,
         question="python programming language",
         chat_session=chat,
-        rag_config=RAGConfig(provider="mock", top_k=3),
+        rag_config=RAGConfig(provider="mock", top_k=3, retrieval_mode="document"),
         llm_provider=MockLLMProvider(),
     )
     assert response.answer
@@ -72,11 +72,40 @@ def test_rag_works_with_non_primary_retriever(mock_documents) -> None:
         session,
         question="python programming language",
         chat_session=chat,
-        rag_config=RAGConfig(provider="mock", top_k=3),
+        rag_config=RAGConfig(provider="mock", top_k=3, retrieval_mode="document"),
         llm_provider=MockLLMProvider(),
     )
     assert response.answer
     assert all(result.model == "bm25" for result in response.retrieved_results)
+
+
+def test_build_rag_service_chunk_mode(mock_documents) -> None:
+    from indexing.rag_chunk_cache import build_rag_chunk_store
+    from rag.chunk_embedder import create_chunk_encoder
+
+    cfg = RuntimeConfig(mode="integrated", model="bm25")
+    session = build_indexed_session(cfg, mock_documents)
+    hash_encoder = create_chunk_encoder(use_hash_encoder=True)
+    store, _ = build_rag_chunk_store(
+        session.documents,
+        dataset_name=cfg.dataset_name,
+        encoder=hash_encoder,
+        force_rebuild=True,
+    )
+    session.chunk_vector_store = store
+
+    with patch(
+        "rag.chunk_retriever.create_chunk_encoder",
+        return_value=hash_encoder,
+    ):
+        service = build_rag_service_for_session(
+            session,
+            rag_config=RAGConfig(provider="mock", top_k=2, retrieval_mode="chunk"),
+            llm_provider=MockLLMProvider(),
+        )
+        results = service.retrieve("python programming", top_k=2)
+    assert results
+    assert all(result.model == "rag_chunk" for result in results)
 
 
 def test_enhanced_search_fn_path(mock_documents) -> None:
@@ -87,7 +116,7 @@ def test_enhanced_search_fn_path(mock_documents) -> None:
         session,
         question="java enterprise",
         chat_session=chat,
-        rag_config=RAGConfig(provider="mock", top_k=2),
+        rag_config=RAGConfig(provider="mock", top_k=2, retrieval_mode="document"),
         llm_provider=MockLLMProvider(),
         search_mode="enhanced",
         refinement_options=RefinementOptions(spell_correction=True),

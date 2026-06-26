@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass
 
 from rag.models import RAGConfig, RAGSource
+from rag.vector_store import ChunkHit
 from utils.doc_display import display_doc_number, display_title, passage_number
 from utils.schemas import Document, SearchResult
 
@@ -250,6 +251,81 @@ def build_context_block(
 
     context_block = "\n\n".join(prompt_parts)
     return context_block, selected_sources
+
+
+def build_context_from_chunk_hits(
+    hits: list[ChunkHit],
+    documents: dict[str, Document],
+    *,
+    config: RAGConfig,
+) -> tuple[str, list[RAGSource]]:
+    """Assemble LLM context directly from chunk-level retrieval hits."""
+    if not hits:
+        return "No relevant document chunks were retrieved.", []
+
+    prompt_parts: list[str] = []
+    selected_hits: list[ChunkHit] = []
+    total_length = 0
+
+    for hit in hits:
+        if len(selected_hits) >= config.max_context_chunks:
+            break
+        citation_index = len(selected_hits) + 1
+        title_line = f"title: {hit.title}" if hit.title else "title: (untitled)"
+        doc_label = display_doc_number(hit.doc_id)
+        formatted = (
+            f"[{citation_index}] {doc_label} {title_line} "
+            f"score={hit.score:.4f} chunk={hit.chunk_index + 1}\n"
+            f"{hit.text}"
+        )
+        projected = total_length + len(formatted) + 2
+        if projected > config.max_context_length and prompt_parts:
+            break
+        prompt_parts.append(formatted)
+        selected_hits.append(hit)
+        total_length = projected
+
+    if not prompt_parts and hits:
+        first = hits[0]
+        title_line = f"title: {first.title}" if first.title else "title: (untitled)"
+        prompt_parts = [
+            f"[1] {display_doc_number(first.doc_id)} {title_line} "
+            f"score={first.score:.4f} chunk={first.chunk_index + 1}\n"
+            f"{first.text}"
+        ]
+        selected_hits = [first]
+
+    seen_docs: set[str] = set()
+    sources: list[RAGSource] = []
+    for hit in selected_hits:
+        if hit.doc_id in seen_docs:
+            continue
+        seen_docs.add(hit.doc_id)
+        document = documents.get(hit.doc_id)
+        doc_label = display_doc_number(hit.doc_id)
+        if document is None:
+            snippet = hit.text[:320]
+            title = hit.title or doc_label
+        else:
+            snippet = build_snippet(document)
+            title = display_title(
+                title=document.title,
+                text=document.text,
+                doc_id=document.doc_id,
+            )
+        sources.append(
+            RAGSource(
+                doc_id=hit.doc_id,
+                doc_number=passage_number(hit.doc_id),
+                doc_label=doc_label,
+                score=float(hit.score),
+                snippet=snippet,
+                title=title,
+                rank=int(hit.rank),
+            )
+        )
+
+    return "\n\n".join(prompt_parts), sources
 
 
 def context_contains_document_text(

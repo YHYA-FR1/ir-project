@@ -80,27 +80,11 @@
           Dataset Selection
         </div>
         <select id="datasetSelect" class="select-input"></select>
-        <div class="stats-grid">
+        <div class="stats-grid stats-grid--single">
           <div class="stat-item">
             <span class="stat-value" id="statDocs">—</span>
-            <span class="stat-label">Documents</span>
+            <span class="stat-label">Documents (full corpus)</span>
           </div>
-          <div class="stat-item">
-            <span class="stat-value" id="statQueries">—</span>
-            <span class="stat-label">Queries</span>
-          </div>
-        </div>
-        <label class="checkbox-row">
-          <input type="checkbox" id="useStub" />
-          <span>Demo mode (3 sample docs only — not the real dataset)</span>
-        </label>
-        <p class="field-hint" id="demoHint" hidden>
-          Demo mode skips the dataset and uses 3 hard-coded IR tutorial passages.
-          Uncheck this and click Build Index to search Touché 2020 v2 for real.
-        </p>
-        <div class="field-group">
-          <label for="docLimit">Document limit</label>
-          <input type="number" id="docLimit" class="text-input" value="1000" min="100" max="10000" step="100" />
         </div>
       </div>
 
@@ -120,10 +104,10 @@
           Search Mode
         </div>
         <div class="segmented-control" id="searchModeControl">
-          <button class="segment active" data-mode="basic">Basic Search</button>
-          <button class="segment" data-mode="enhanced">Enhanced Search</button>
+          <button class="segment" data-mode="basic">Basic Search</button>
+          <button class="segment active" data-mode="enhanced">Enhanced Search</button>
         </div>
-        <p class="mode-desc" id="modeDesc">Uses only the selected retrieval model.</p>
+        <p class="mode-desc" id="modeDesc">Uses retrieval model plus advanced query refinement techniques.</p>
         <p class="field-hint">For retrieve-and-generate answers, open <a href="/static/chat.html">RAG Chat</a> (separate from search).</p>
       </div>
 
@@ -135,8 +119,6 @@
         </div>
         <div class="checkbox-list">
           <label class="checkbox-row"><input type="checkbox" id="optSpell" checked /><span>Spell Correction</span></label>
-          <label class="checkbox-row"><input type="checkbox" id="optSynonym" /><span>Synonym Expansion</span></label>
-          <label class="checkbox-row"><input type="checkbox" id="optReformulation" checked /><span>Query Reformulation</span></label>
           <label class="checkbox-row"><input type="checkbox" id="optWordNet" /><span>WordNet Expansion</span></label>
           <label class="checkbox-row"><input type="checkbox" id="optEmbedding" /><span>Embedding Expansion</span></label>
           <label class="checkbox-row" id="optPrfRow"><input type="checkbox" id="optPrf" /><span>Pseudo-Relevance Feedback (PRF)</span></label>

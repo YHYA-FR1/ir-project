@@ -373,6 +373,10 @@ body {
   margin-bottom: 12px;
 }
 
+.stats-grid--single {
+  grid-template-columns: 1fr;
+}
+
 .stat-item {
   background: var(--bg);
   border: 1px solid var(--border-light);
@@ -889,6 +893,18 @@ input[type="range"]::-webkit-slider-thumb:hover {
 
 .trace-list strong {
   color: var(--text);
+}
+
+.trace-unchanged {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.trace-warning {
+  color: var(--danger, #c0392b);
+  list-style: none;
+  margin-left: -18px;
+  font-size: 12px;
 }
 
 .refinement-arrow {

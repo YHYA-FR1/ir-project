@@ -15,13 +15,13 @@ from runtime.prf_mode import (
 from runtime.runtime_mode import RuntimeConfig
 
 
-def test_prf_default_off() -> None:
+def test_prf_default_on() -> None:
     defaults = refinement_config_from_defaults()
-    assert not defaults.prf_expansion_enabled()
+    assert defaults.prf_expansion_enabled()
 
     cfg = RuntimeConfig(mode="integrated")
-    assert not cfg.enable_prf
-    assert not refinement_config_for_runtime(cfg).prf_expansion_enabled()
+    assert cfg.enable_prf
+    assert refinement_config_for_runtime(cfg).prf_expansion_enabled()
 
 
 def test_prf_runtime_toggle_on_for_tfidf() -> None:

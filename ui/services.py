@@ -99,7 +99,7 @@ STUB_DEMO_DOCUMENTS: list[Document] = [
 class IndexRequest:
     dataset: str
     model: str
-    doc_limit: int = 1000
+    doc_limit: int = config.FULL_DOC_COUNT
     bm25_k1: float = 1.5
     bm25_b: float = 0.75
     use_stub: bool = False
@@ -193,8 +193,19 @@ class IRWebService:
             "rrf_k": self._state.rrf_k,
         }
 
-    def get_dataset_stats(self, dataset: str, doc_limit: int = 1000) -> dict[str, Any]:
+    def get_dataset_stats(self, dataset: str, doc_limit: int | None = None) -> dict[str, Any]:
         meta = AVAILABLE_DATASETS.get(dataset, {"id": dataset, "label": dataset})
+        limit = doc_limit if doc_limit is not None else config.FULL_DOC_COUNT
+        if dataset == config.DATASET_NAME:
+            return {
+                **meta,
+                "doc_count": config.FULL_DOC_COUNT,
+                "query_count": config.FULL_QUERY_LIMIT,
+                "doc_limit": limit,
+                "available": True,
+                "error": None,
+            }
+
         try:
             documents = load_documents(dataset_name=dataset, limit=doc_limit)
             queries = load_queries(dataset_name=dataset, limit=10_000)
@@ -313,6 +324,9 @@ class IRWebService:
                 hybrid_candidate_factor=hybrid_candidate_factor,
                 rrf_k=rrf_k,
             )
+            from query_refinement.spell_corrector import warm_spell_lexicon
+
+            warm_spell_lexicon()
             return self._state
 
     def preview_refinement(
@@ -409,6 +423,13 @@ class IRWebService:
             model=rag_cfg.get("model", config.RAG_MODEL),
             base_url=rag_cfg.get("ollama_base_url", "http://localhost:11434"),
         )
+        chunk_store = (
+            self._session.chunk_vector_store
+            if self._session is not None
+            else None
+        )
+        chunk_count = chunk_store.chunk_count if chunk_store is not None else 0
+        rag_chunk_ready = chunk_store is not None and chunk_store.is_ready()
         return {
             "enabled": config.ENABLE_RAG,
             "provider": rag_cfg.get("provider", config.RAG_PROVIDER),
@@ -417,10 +438,18 @@ class IRWebService:
             "max_context_chunks": rag_cfg.get("max_context_chunks", config.RAG_MAX_CONTEXT_CHUNKS),
             "max_context_length": rag_cfg.get("max_context_length", config.RAG_MAX_CONTEXT_LENGTH),
             "chunk_size": rag_cfg.get("chunk_size", config.RAG_CHUNK_SIZE),
+            "chunk_overlap": rag_cfg.get("chunk_overlap", config.RAG_CHUNK_OVERLAP),
+            "retrieval_mode": rag_cfg.get("retrieval_mode", config.RAG_RETRIEVAL_MODE),
+            "vector_store": rag_cfg.get("vector_store", config.RAG_VECTOR_STORE),
+            "chunk_embedding_model": rag_cfg.get(
+                "chunk_embedding_model",
+                config.RAG_CHUNK_EMBEDDING_MODEL,
+            ),
             "max_tokens": rag_cfg.get("max_tokens", config.RAG_MAX_TOKENS),
-            "default_use_mock_llm": rag_cfg.get("default_use_mock_llm", False),
             "ollama_available": ollama.is_available(),
             "ollama_base_url": rag_cfg.get("ollama_base_url", "http://localhost:11434"),
+            "rag_chunk_index_ready": rag_chunk_ready,
+            "rag_chunk_count": chunk_count,
             "available_retrievers": (
                 self._session.engine.available_models
                 if self._session is not None
@@ -431,13 +460,31 @@ class IRWebService:
                 )
             ),
             "pipeline": [
-                "retrieved_documents",
-                "chunking",
+                "chunk_index",
+                "embedding",
+                "vector_store",
+                "chunk_retrieval",
                 "context_builder",
                 "llm",
             ],
             "models": list(MODEL_CATALOG.values()),
             "indexed": self.is_indexed,
+        }
+
+    def build_rag_chunk_index(self, *, force_rebuild: bool = False) -> dict[str, Any]:
+        if self._session is None:
+            raise RuntimeError("Index not built. Build the standard index first.")
+        from runtime.rag_runtime import build_rag_chunk_index_for_session
+
+        with self._lock:
+            telemetry = build_rag_chunk_index_for_session(
+                self._session,
+                force_rebuild=force_rebuild,
+            )
+        return {
+            "status": "ready",
+            "rag_chunk_index_ready": True,
+            **telemetry,
         }
 
     def _resolve_llm_provider(self, rag_cfg: Any, *, use_mock_llm: bool) -> Any:
@@ -454,9 +501,8 @@ class IRWebService:
         )
         if not provider.is_available():
             raise RuntimeError(
-                "Ollama is not reachable. Start the server (ollama serve), pull the model "
-                f"({rag_cfg.model!r}: ollama pull {rag_cfg.model}), or enable Mock LLM for "
-                "offline demo only."
+                "Ollama is not reachable. Start the server (ollama serve) and pull the model "
+                f"({rag_cfg.model!r}: ollama pull {rag_cfg.model})."
             )
         return provider
 
@@ -489,6 +535,7 @@ class IRWebService:
         search_mode: str = "basic",
         refinement: RefinementOptions | None = None,
         top_k: int | None = None,
+        retrieval_mode: str | None = None,
     ) -> dict[str, Any]:
         if self._session is None:
             raise RuntimeError("Index not built. Build the index before using RAG chat.")
@@ -505,6 +552,8 @@ class IRWebService:
         rag_cfg = rag_config_from_runtime(runtime_cfg)
         if top_k is not None:
             rag_cfg.top_k = top_k
+        if retrieval_mode in ("chunk", "document"):
+            rag_cfg.retrieval_mode = retrieval_mode
 
         llm = self._resolve_llm_provider(rag_cfg, use_mock_llm=use_mock_llm)
 
@@ -550,13 +599,12 @@ class IRWebService:
         retriever_model: str | None = None,
         use_mock_llm: bool = False,
         top_k: int | None = None,
+        retrieval_mode: str | None = None,
     ):
         if self._session is None:
             raise RuntimeError("Index not built. Build the index before using RAG chat.")
 
-        from rag.llm_provider import create_llm_provider
-        from rag.rag_service import create_rag_service
-        from runtime.rag_runtime import rag_config_from_runtime
+        from runtime.rag_runtime import build_rag_service_for_session, rag_config_from_runtime
 
         chat_session = self._get_chat_session(session_id)
         if retriever_model:
@@ -566,15 +614,16 @@ class IRWebService:
         rag_cfg = rag_config_from_runtime(runtime_cfg)
         if top_k is not None:
             rag_cfg.top_k = top_k
+        if retrieval_mode in ("chunk", "document"):
+            rag_cfg.retrieval_mode = retrieval_mode
 
         llm = self._resolve_llm_provider(rag_cfg, use_mock_llm=use_mock_llm)
         model = chat_session.retriever_model
-        service = create_rag_service(
-            engine=self._session.engine,
-            model=model,
-            documents=self._session.doc_map,
-            config=rag_cfg,
+        service = build_rag_service_for_session(
+            self._session,
+            rag_config=rag_cfg,
             llm_provider=llm,
+            retriever_model=model,
         )
 
         chat_session.add_user_message(message)
