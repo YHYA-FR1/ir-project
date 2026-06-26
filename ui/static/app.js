@@ -7,7 +7,7 @@ const API = '';
 const state = {
   config: null,
   selectedModel: 'tfidf',
-  searchMode: 'basic',
+  searchMode: 'enhanced',
   indexed: false,
   dataset: 'beir/webis-touche2020/v2',
   currentDoc: null,
@@ -69,6 +69,11 @@ async function init() {
     populateModels();
     await refreshDatasetStats();
     await refreshStatus();
+    setSearchMode('enhanced');
+    show($('#advancedCard'));
+    if (state.config && state.config.spell_lexicon_ready === false) {
+      toast('Spell correction needs the NLTK word list (first run may download it).', 'error');
+    }
   } catch (err) {
     toast(`Failed to load configuration: ${err.message}`, 'error');
   }
@@ -152,8 +157,8 @@ function syncPrfAvailability(modelId) {
   if ($('#optPrf')) $('#optPrf').disabled = !enabled;
   if (hint) {
     hint.textContent = enabled
-      ? 'PRF runs a two-pass retrieve-expand-search flow (TF-IDF / BM25).'
-      : 'PRF is available for TF-IDF and BM25 models only.';
+      ? 'PRF runs after initial retrieval on TF-IDF, BM25, and Hybrid models.'
+      : 'PRF is available for TF-IDF, BM25, and Hybrid models only.';
   }
   if (!enabled) $('#optPrf').checked = false;
 }
@@ -273,16 +278,6 @@ function bindEvents() {
     await refreshDatasetStats();
   });
 
-  $('#useStub').addEventListener('change', () => {
-    const demo = $('#useStub').checked;
-    $('#demoHint').hidden = !demo;
-    markIndexStale(demo ? 'Demo mode enabled — rebuild index' : 'Real dataset mode — rebuild index');
-  });
-
-  $('#docLimit').addEventListener('change', () => {
-    markIndexStale('Document limit changed — rebuild index');
-  });
-
   $$('#searchModeControl .segment').forEach((btn) => {
     btn.addEventListener('click', () => setSearchMode(btn.dataset.mode));
   });
@@ -336,7 +331,7 @@ function bindEvents() {
     });
   });
 
-  ['optSpell', 'optSynonym', 'optReformulation', 'optPrf'].forEach((id) => {
+  ['optSpell', 'optWordNet', 'optEmbedding', 'optPrf'].forEach((id) => {
     $(`#${id}`)?.addEventListener('change', () => {
       if (state.searchMode === 'enhanced' && $('#searchInput').value.trim()) {
         debouncedPreview();
@@ -370,7 +365,7 @@ function setSearchMode(mode) {
   $('#modeDesc').textContent = desc;
   if (mode === 'enhanced') {
     show($('#advancedCard'));
-    if ($('#searchInput').value.trim()) previewRefinement();
+    if ($('#searchInput').value.trim()) debouncedPreview();
   } else {
     hide($('#advancedCard'));
     hide($('#refinementPreview'));
@@ -385,24 +380,66 @@ function toggleBm25Card(showCard) {
 function getRefinementOptions() {
   return {
     spell_correction: $('#optSpell').checked,
-    synonym_expansion: $('#optSynonym').checked,
-    query_reformulation: $('#optReformulation').checked,
+    enable_wordnet: $('#optWordNet').checked,
+    enable_embedding: $('#optEmbedding').checked,
     enable_prf: $('#optPrf').checked && usesPrfModel(state.selectedModel),
   };
 }
 
+function shouldShowRefinement(refinement) {
+  if (!refinement) return false;
+  if (refinement.changed) return true;
+  return (refinement.trace?.expansion_stages?.length ?? 0) > 0;
+}
+
+function renderRefinementTrace(trace) {
+  const container = $('#refinementTrace');
+  const list = $('#refinementTraceList');
+  if (!trace || !container || !list) return;
+
+  const stages = trace.expansion_stages || [];
+  if (!stages.length) {
+    hide(container);
+    return;
+  }
+
+  list.innerHTML = stages
+    .map((stage) => {
+      const query = stage.query || stage.after || '—';
+      const unchanged = stage.changed === false ? ' <span class="trace-unchanged">(no change)</span>' : '';
+      return `<li><strong>${escapeHtml(stage.label)}:</strong> ${escapeHtml(query)}${unchanged}</li>`;
+    })
+    .join('');
+  const warning = trace.spell_lexicon_warning;
+  if (warning) {
+    list.innerHTML += `<li class="trace-warning">${escapeHtml(warning)}</li>`;
+  }
+  show(container);
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 // ── API Actions ──
 
+function fullDocLimit() {
+  return state.config?.full_doc_count ?? 382545;
+}
+
 async function refreshDatasetStats() {
-  const limit = parseInt($('#docLimit').value, 10) || 1000;
   try {
-    const stats = await api(`/api/datasets/${encodeURIComponent(state.dataset)}/stats?doc_limit=${limit}`);
+    const stats = await api(
+      `/api/datasets/${encodeURIComponent(state.dataset)}/stats?doc_limit=${fullDocLimit()}`,
+    );
     $('#statDocs').textContent = stats.available ? stats.doc_count.toLocaleString() : '—';
-    $('#statQueries').textContent = stats.available ? stats.query_count.toLocaleString() : '—';
     $('#navDataset').textContent = formatDatasetLabel(state.dataset);
   } catch {
     $('#statDocs').textContent = '—';
-    $('#statQueries').textContent = '—';
   }
 }
 
@@ -455,9 +492,7 @@ async function refreshStatus() {
     const status = await api('/api/status');
     if (status.indexed && indexSettingsMatch(status)) {
       state.indexed = true;
-      const label = status.use_stub
-        ? `Demo · ${formatModelLabel(status.model)} · 3 sample docs`
-        : `Index ready · ${formatModelLabel(status.model)} · ${status.doc_count.toLocaleString()} docs · ${status.preprocessing_profile}${formatBm25Params(status)}${formatHybridParams(status)}`;
+      const label = `Index ready · ${formatModelLabel(status.model)} · ${status.doc_count.toLocaleString()} docs · ${status.preprocessing_profile}${formatBm25Params(status)}${formatHybridParams(status)}`;
       setIndexStatus(label, true);
       $('#navDataset').textContent = formatDatasetLabel(status.dataset);
       $('#navModel').textContent = formatModelLabel(status.model);
@@ -497,8 +532,7 @@ function currentIndexSettings() {
   return {
     dataset: $('#datasetSelect').value,
     model: state.selectedModel,
-    doc_limit: parseInt($('#docLimit').value, 10),
-    use_stub: $('#useStub').checked,
+    doc_limit: fullDocLimit(),
     bm25_k1: parseFloat($('#bm25K1').value),
     bm25_b: parseFloat($('#bm25B').value),
     hybrid_mode: getHybridMode(),
@@ -511,7 +545,6 @@ function indexSettingsMatch(status) {
   const cur = currentIndexSettings();
   if (cur.dataset !== status.dataset) return false;
   if (cur.model !== status.model) return false;
-  if (cur.use_stub !== status.use_stub) return false;
   if (cur.doc_limit !== status.doc_limit) return false;
   if (usesBm25Params(cur.model)) {
     if (Math.abs(cur.bm25_k1 - (status.bm25_k1 ?? 1.5)) > 0.01) return false;
@@ -564,10 +597,9 @@ function indexPayload() {
   return {
     dataset: $('#datasetSelect').value,
     model: state.selectedModel,
-    doc_limit: parseInt($('#docLimit').value, 10),
+    doc_limit: fullDocLimit(),
     bm25_k1: parseFloat($('#bm25K1').value),
     bm25_b: parseFloat($('#bm25B').value),
-    use_stub: $('#useStub').checked,
     hybrid_mode: getHybridMode(),
     fusion_strategy: getHybridFusion(),
     hybrid_candidate_factor: parseInt($('#hybridCandidateFactor').value, 10),
@@ -582,9 +614,7 @@ async function buildIndexInternal() {
       body: JSON.stringify(indexPayload()),
     });
     state.indexed = true;
-    const label = result.use_stub
-      ? `Demo · ${formatModelLabel(result.model)} · 3 sample docs`
-      : `Index ready · ${formatModelLabel(result.model)} · ${result.doc_count.toLocaleString()} docs · ${result.preprocessing_profile}${formatBm25Params(result)}${formatHybridParams(result)}`;
+    const label = `Index ready · ${formatModelLabel(result.model)} · ${result.doc_count.toLocaleString()} docs · ${result.preprocessing_profile}${formatBm25Params(result)}${formatHybridParams(result)}`;
     setIndexStatus(label, true);
     $('#navDataset').textContent = formatDatasetLabel(result.dataset);
     $('#navModel').textContent = formatModelLabel(result.model);
@@ -627,7 +657,17 @@ function debouncedPreview() {
 
 async function previewRefinement() {
   const query = $('#searchInput').value.trim();
-  if (!query || state.searchMode !== 'enhanced') {
+  if (!query) {
+    hide($('#refinementPreview'));
+    return;
+  }
+  const options = getRefinementOptions();
+  const hasPreviewOption =
+    options.spell_correction ||
+    options.enable_wordnet ||
+    options.enable_embedding ||
+    options.enable_prf;
+  if (state.searchMode !== 'enhanced' && !hasPreviewOption) {
     hide($('#refinementPreview'));
     return;
   }
@@ -636,12 +676,14 @@ async function previewRefinement() {
       method: 'POST',
       body: JSON.stringify({
         query,
-        search_mode: 'enhanced',
+        search_mode: state.searchMode,
         refinement: getRefinementOptions(),
       }),
     });
     $('#originalQuery').textContent = data.original;
-    $('#refinedQuery').textContent = data.refined;
+    $('#refinedQuery').textContent = data.refined || data.trace?.final || data.original;
+    if (data.trace) renderRefinementTrace(data.trace);
+    else hide($('#refinementTrace'));
     show($('#refinementPreview'));
   } catch { /* silent */ }
 }
@@ -654,7 +696,7 @@ async function performSearch() {
   }
 
   if (!(await ensureIndexed(true))) {
-    toast('Could not build index. Enable Demo mode for a quick test.', 'error');
+    toast('Could not build index. Click Build Index and try again.', 'error');
     return;
   }
 
@@ -674,10 +716,14 @@ async function performSearch() {
       }),
     });
 
-    if (data.refinement && state.searchMode === 'enhanced') {
+    if (shouldShowRefinement(data.refinement)) {
       $('#originalQuery').textContent = data.refinement.original;
       $('#refinedQuery').textContent = data.refinement.refined;
+      if (data.refinement.trace) renderRefinementTrace(data.refinement.trace);
+      else hide($('#refinementTrace'));
       show($('#refinementPreview'));
+    } else {
+      hide($('#refinementPreview'));
     }
 
     if (data.total === 0) {
@@ -706,9 +752,7 @@ function renderResults(data) {
   const hybridNote = data.hybrid
     ? ` · ${data.hybrid.mode}${data.hybrid.mode === 'parallel' ? ` · ${data.hybrid.fusion_strategy}` : ` · pool×${data.hybrid.candidate_factor}`}`
     : '';
-  const sourceNote = data.use_stub
-    ? ' · Demo data (not real dataset)'
-    : ` · ${formatDatasetLabel(data.dataset)}`;
+  const sourceNote = ` · ${formatDatasetLabel(data.dataset)}`;
   $('#resultsCount').textContent =
     `${data.total} result${data.total !== 1 ? 's' : ''} · ${modelLabel}${hybridNote}${sourceNote}`;
   const list = $('#resultsList');
@@ -721,8 +765,9 @@ function renderResults(data) {
       <div class="result-top">
         <div class="result-left">
           <span class="rank-badge">Rank #${r.rank}</span>
+          <h3 class="result-title">${escapeHtml(r.title || r.doc_label || r.doc_id)}</h3>
           <div class="result-meta">
-            <span>ID: <strong>${r.doc_id}</strong></span>
+            <span>Doc: <strong>${escapeHtml(r.doc_label || (r.doc_number != null ? 'Doc #' + r.doc_number : r.doc_id))}</strong></span>
             <span>Score: <strong>${r.score}</strong></span>
             <span>Model: <strong>${formatModelLabel(r.model)}</strong></span>
           </div>
@@ -760,9 +805,10 @@ function formatRelevance(level) {
 
 function openModal(result) {
   state.currentDoc = result;
-  $('#modalTitle').textContent = result.title || result.doc_id;
+  $('#modalTitle').textContent = result.title || result.doc_label || result.doc_id;
   $('#modalMeta').innerHTML = `
     <span>Rank #${result.rank}</span>
+    <span>Doc: ${escapeHtml(result.doc_label || (result.doc_number != null ? 'Doc #' + result.doc_number : result.doc_id))}</span>
     <span>Score: ${result.score}</span>
     <span>Model: ${result.model}</span>
     <span>${formatRelevance(result.relevance_level)}</span>`;

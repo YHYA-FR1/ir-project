@@ -7,12 +7,12 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 
-# Dataset
+# Dataset — sole supported corpus for this project
 DATASET_NAME = "beir/webis-touche2020/v2"
 DEFAULT_TOP_K = 10
 
-# Datasets superseded by DATASET_NAME — used only for one-time artifact purge.
-LEGACY_DATASET_NAMES: tuple[str, ...] = ("beir/nq",)
+# Superseded datasets — used only for one-time artifact purge via --purge-legacy-dataset.
+LEGACY_DATASET_NAMES: tuple[str, ...] = ("beir/nq", "beir/scifact")
 
 # ── Full-run profile (STEP 1 — configuration only; does not auto-run) ──
 FULL = True
@@ -32,14 +32,6 @@ OFFICIAL_EVALUATION_SPLITS: dict[str, dict[str, str]] = {
             "BEIR Touché 2020 v2 official test queries and qrels (argument retrieval). "
             "beir/webis-touche2020/v2 exposes one evaluation split; "
             "training/dev splits are not loaded."
-        ),
-    },
-    "beir/scifact": {
-        "split": "test",
-        "query_source": "ir_datasets:beir/scifact:queries_iter",
-        "qrel_source": "ir_datasets:beir/scifact:qrels_iter",
-        "description": (
-            "BEIR SciFact official test queries and qrels via ir_datasets."
         ),
     },
 }
@@ -69,6 +61,7 @@ MODELS_DIR = PROJECT_ROOT / "models"
 TFIDF_MODEL_DIR = MODELS_DIR / "tfidf"
 BM25_MODEL_DIR = MODELS_DIR / "bm25"
 EMBEDDINGS_MODEL_DIR = MODELS_DIR / "embeddings"
+RAG_CHUNK_INDEX_DIR = MODELS_DIR / "rag_chunks"
 MODELS_CACHE_DIR = MODELS_DIR / "cache"
 
 # Evaluation artifact paths
@@ -90,9 +83,21 @@ MODEL_NAMES = {
 
 # Model parameters (placeholders)
 EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-EMBEDDING_ENCODE_BATCH_SIZE = int(
-    os.environ.get("IR_EMBEDDING_ENCODE_BATCH_SIZE", "256")
+EMBEDDING_ENCODE_BATCH_SIZE = int(os.environ.get("IR_EMBEDDING_ENCODE_BATCH_SIZE", "256"))
+
+# PostgreSQL document store (optional — UI full-text preview by doc_id)
+DOCUMENT_STORE_ENABLED = os.environ.get("IR_DOCUMENT_STORE_ENABLED", "").lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
 )
+DOCUMENT_STORE_DATABASE_URL = os.environ.get(
+    "IR_DOCUMENT_STORE_DATABASE_URL",
+    "postgresql://localhost:5432/ir_project",
+)
+DOCUMENT_STORE_TABLE_NAME = os.environ.get("IR_DOCUMENT_STORE_TABLE_NAME", "ir_documents")
+DOCUMENT_STORE_BATCH_SIZE = int(os.environ.get("IR_DOCUMENT_STORE_BATCH_SIZE", "500"))
 
 # On-disk index cache (bump when serialized index formats or key schema change).
 INDEX_CACHE_VERSION = 3
@@ -112,15 +117,20 @@ HYBRID_PARAMS = {
     "rrf_k": 60,
 }
 
-# Query refinement: Phase 1 (static) + optional Phase 2 (WordNet) + optional Phase 3 (PRF)
+# Advanced query refinement toggles (overridable per RuntimeConfig / UI enhanced mode)
+ENABLE_WORDNET_EXPANSION = True
+ENABLE_EMBEDDING_EXPANSION = True
+ENABLE_PRF = True
+
+# Query refinement: Phase 1 (static) + Phase 2 (WordNet) + Phase 4 (embedding) + Phase 3 (PRF)
 QUERY_REFINEMENT = {
     "enable_spell_correction": True,
     "enable_synonym_expansion": False,
-    "enable_wordnet_expansion": False,
-    "enable_embedding_expansion": False,
-    "enable_prf": False,
-    "synonym_source": "static",
-    "enable_rewriting": True,
+    "enable_wordnet_expansion": ENABLE_WORDNET_EXPANSION,
+    "enable_embedding_expansion": ENABLE_EMBEDDING_EXPANSION,
+    "enable_prf": ENABLE_PRF,
+    "synonym_source": "wordnet",
+    "enable_rewriting": False,
     "max_expansions": 2,
     "max_expansions_per_token": 1,
     "lowercase": True,
@@ -131,7 +141,7 @@ QUERY_REFINEMENT = {
     "prf_min_term_frequency": 2,
     "prf_min_idf": 1.0,
     "prf_max_query_growth_ratio": 1.5,
-    "prf_enabled_models": ("tfidf", "bm25"),
+    "prf_enabled_models": ("tfidf", "bm25", "hybrid"),
     "prf_fallback_to_original": True,
     "prf_rerun_search": False,
     "prf_reject_without_improvement": False,
@@ -142,14 +152,36 @@ QUERY_REFINEMENT = {
     "embedding_fallback_to_original": True,
 }
 
-# PostgreSQL document store (original corpus text for UI preview by doc_id)
-# Enable with IR_DOCUMENT_STORE_ENABLED=1 and a valid IR_DOCUMENT_STORE_DATABASE_URL.
-DOCUMENT_STORE_ENABLED = os.environ.get(
-    "IR_DOCUMENT_STORE_ENABLED", "false"
-).strip().lower() in ("1", "true", "yes", "on")
-DOCUMENT_STORE_DATABASE_URL = os.environ.get(
-    "IR_DOCUMENT_STORE_DATABASE_URL",
-    os.environ.get("DATABASE_URL", "postgresql://localhost:5432/ir_project"),
-)
-DOCUMENT_STORE_TABLE_NAME = os.environ.get("IR_DOCUMENT_STORE_TABLE", "ir_documents")
-DOCUMENT_STORE_BATCH_SIZE = int(os.environ.get("IR_DOCUMENT_STORE_BATCH_SIZE", "500"))
+# RAG (Retrieval-Augmented Generation) — optional layer on top of SearchEngine
+ENABLE_RAG = False
+RAG_PROVIDER = "ollama"
+RAG_MODEL = "llama3.2:1b"
+RAG_TOP_K = 5
+RAG_MAX_CONTEXT_CHUNKS = 3
+RAG_MAX_CONTEXT_LENGTH = 2000
+RAG_CHUNK_SIZE = 600
+RAG_CHUNK_OVERLAP = 64
+RAG_MAX_TOKENS = 256
+RAG_RETRIEVAL_MODE = "chunk"  # "chunk" (vector store) | "document" (SearchEngine)
+RAG_VECTOR_STORE = "numpy"  # "numpy" | "faiss" (optional faiss-cpu)
+RAG_CHUNK_EMBEDDING_MODEL = EMBEDDING_MODEL_NAME
+
+RAG = {
+    "enabled": ENABLE_RAG,
+    "provider": RAG_PROVIDER,
+    "model": RAG_MODEL,
+    "top_k": RAG_TOP_K,
+    "max_context_chunks": RAG_MAX_CONTEXT_CHUNKS,
+    "max_context_length": RAG_MAX_CONTEXT_LENGTH,
+    "chunk_size": RAG_CHUNK_SIZE,
+    "chunk_overlap": RAG_CHUNK_OVERLAP,
+    "max_tokens": RAG_MAX_TOKENS,
+    "retrieval_mode": RAG_RETRIEVAL_MODE,
+    "vector_store": RAG_VECTOR_STORE,
+    "chunk_embedding_model": RAG_CHUNK_EMBEDDING_MODEL,
+    "chunk_index_dir": str(RAG_CHUNK_INDEX_DIR),
+    "ollama_base_url": "http://localhost:11434",
+    "include_conversation_history": True,
+    "max_history_messages": 6,
+    "default_use_mock_llm": False,
+}

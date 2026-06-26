@@ -49,6 +49,8 @@ models/cache/*
 !models/cache/.gitkeep
 models/embeddings/*
 !models/embeddings/.gitkeep
+models/rag_chunks/*
+!models/rag_chunks/.gitkeep
 models/tfidf/*
 !models/tfidf/.gitkeep
 results/metrics/*

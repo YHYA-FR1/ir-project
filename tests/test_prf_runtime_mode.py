@@ -15,13 +15,13 @@ from runtime.prf_mode import (
 from runtime.runtime_mode import RuntimeConfig
 
 
-def test_prf_default_off() -> None:
+def test_prf_default_on() -> None:
     defaults = refinement_config_from_defaults()
-    assert not defaults.prf_expansion_enabled()
+    assert defaults.prf_expansion_enabled()
 
     cfg = RuntimeConfig(mode="integrated")
-    assert not cfg.enable_prf
-    assert not refinement_config_for_runtime(cfg).prf_expansion_enabled()
+    assert cfg.enable_prf
+    assert refinement_config_for_runtime(cfg).prf_expansion_enabled()
 
 
 def test_prf_runtime_toggle_on_for_tfidf() -> None:
@@ -49,17 +49,16 @@ def test_prf_unsupported_embedding_reported() -> None:
     assert "embedding" in skip.lower()
 
 
-def test_apply_prf_support_disables_unsupported_model() -> None:
+def test_apply_prf_support_enables_hybrid() -> None:
     preprocessing = create_preprocessing_manager("integrated")
     refinement = refinement_config_for_runtime(
-        RuntimeConfig(mode="integrated", enable_prf=True)
+        RuntimeConfig(mode="integrated", enable_prf=True, model="hybrid")
     )
     adjusted, state = apply_prf_support_to_config(
         refinement, "hybrid", preprocessing
     )
-    assert not adjusted.prf_expansion_enabled()
-    assert not state.pipeline_active
-    assert not should_run_prf_orchestration(state, None)
+    assert adjusted.prf_expansion_enabled()
+    assert state.pipeline_active
 
 
 def test_contract_validate_prf_runtime_mode() -> None:

@@ -15,6 +15,7 @@ from dataset.migration import (
 
 def test_legacy_dataset_names_include_beir_nq() -> None:
     assert "beir/nq" in legacy_dataset_names()
+    assert "beir/scifact" in legacy_dataset_names()
 
 
 def test_purge_index_caches_removes_dataset_slug_tree(tmp_path: Path, monkeypatch) -> None:

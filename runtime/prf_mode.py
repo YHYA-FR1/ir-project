@@ -91,8 +91,20 @@ def refinement_config_from_defaults(**overrides: Any) -> RefinementConfig:
 
 
 def refinement_config_for_runtime(cfg: RuntimeConfig) -> RefinementConfig:
-    """Map ``RuntimeConfig.enable_prf`` onto refinement settings (default off)."""
-    return refinement_config_from_defaults(enable_prf=cfg.enable_prf)
+    """Map ``RuntimeConfig`` refinement flags onto ``RefinementConfig``."""
+    defaults = getattr(config, "QUERY_REFINEMENT", {})
+    synonym_source = defaults.get("synonym_source", "static")
+    if cfg.enable_wordnet_expansion and synonym_source == "static":
+        synonym_source = "both" if defaults.get("enable_synonym_expansion", False) else "wordnet"
+
+    return refinement_config_from_defaults(
+        enable_wordnet_expansion=cfg.enable_wordnet_expansion,
+        enable_embedding_expansion=cfg.enable_embedding_expansion,
+        enable_prf=cfg.enable_prf,
+        synonym_source=synonym_source,
+        enable_synonym_expansion=defaults.get("enable_synonym_expansion", False)
+        or cfg.enable_wordnet_expansion,
+    )
 
 
 def refinement_config_with_prf(

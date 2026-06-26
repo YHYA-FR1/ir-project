@@ -1,9 +1,4 @@
-"""Pluggable enhancement hooks for baseline vs enhanced benchmark conditions.
-
-The benchmark runner does not hardcode any specific extra feature.
-Register providers here; when none are available, enhanced mode reports
-that fact and produces comparable baseline metrics.
-"""
+"""RAG enhancement provider for benchmark enhanced conditions."""
 
 from __future__ import annotations
 
@@ -31,7 +26,7 @@ class EnhancementProvider(Protocol):
 
 
 class RAGEnhancementProvider:
-    """RAG-based enhancement — active only when RAGService is implemented."""
+    """RAG-based enhancement — active when the RAG service layer is implemented."""
 
     @property
     def name(self) -> str:
@@ -39,21 +34,20 @@ class RAGEnhancementProvider:
 
     def is_available(self) -> bool:
         try:
-            from extra_features.rag.rag_service import RAGService
+            from rag.llm_provider import MockLLMProvider
+            from rag.rag_service import RAGService
 
-            service = RAGService()
-            # Probe without running full pipeline; stub raises NotImplementedError.
-            service.retrieve("availability probe", top_k=1)
-            return True
-        except NotImplementedError:
-            return False
+            return (
+                hasattr(RAGService, "answer")
+                and MockLLMProvider().is_available()
+            )
         except Exception:
             return False
 
     def enhance_query(self, query: Query) -> Query:
         if not self.is_available():
             return query
-        # Future: RAG query rewriting / expansion hooks in here.
+        # RAG generation is post-retrieval; query rewriting hooks may be added later.
         return query
 
 

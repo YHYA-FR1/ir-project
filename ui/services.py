@@ -19,22 +19,18 @@ from runtime.interactive_search import (
     runtime_config_from_index_settings,
 )
 from runtime.runtime_mode import RuntimeConfig
+from utils.doc_display import display_doc_number, display_title, passage_number
 from utils.schemas import Document, SearchResult
 
 
 AVAILABLE_DATASETS: dict[str, dict[str, str]] = {
-    "beir/webis-touche2020/v2": {
-        "id": "beir/webis-touche2020/v2",
+    config.DATASET_NAME: {
+        "id": config.DATASET_NAME,
         "label": "Touché 2020 v2 (BEIR)",
         "description": (
             "Argument retrieval corpus from the Touché 2020 shared task "
             "(args.me passages with official test qrels)."
         ),
-    },
-    "beir/scifact": {
-        "id": "beir/scifact",
-        "label": "SciFact (BEIR)",
-        "description": "Scientific claim verification corpus with biomedical abstracts.",
     },
 }
 
@@ -103,7 +99,7 @@ STUB_DEMO_DOCUMENTS: list[Document] = [
 class IndexRequest:
     dataset: str
     model: str
-    doc_limit: int = 1000
+    doc_limit: int = config.FULL_DOC_COUNT
     bm25_k1: float = 1.5
     bm25_b: float = 0.75
     use_stub: bool = False
@@ -150,6 +146,25 @@ class IRWebService:
         self._engine_holder: Any = None
         self._state: IndexedState | None = None
         self._runtime_cfg: RuntimeConfig | None = None
+        self._chat_sessions: dict[str, Any] = {}
+
+    def _resolve_document(self, doc_id: str) -> Document | None:
+        if self._session is not None:
+            doc = self._session.doc_map.get(doc_id)
+            if doc is not None:
+                return doc
+            documents = self._session.documents
+        else:
+            doc = self._stub_doc_map.get(doc_id)
+            if doc is not None:
+                return doc
+            documents = self._stub_documents
+
+        normalized = str(doc_id)
+        for candidate in documents:
+            if str(candidate.doc_id) == normalized:
+                return candidate
+        return None
 
     @property
     def is_indexed(self) -> bool:
@@ -158,10 +173,13 @@ class IRWebService:
     def get_status(self) -> dict[str, Any]:
         if not self.is_indexed or self._state is None:
             return {"indexed": False}
+        engine = self._session.engine if self._session is not None else self._engine_holder
+        available_models = engine.available_models if engine is not None else []
         return {
             "indexed": True,
             "dataset": self._state.dataset,
             "model": self._state.model,
+            "available_models": available_models,
             "doc_limit": self._state.doc_limit,
             "doc_count": self._state.doc_count,
             "query_count": self._state.query_count,
@@ -175,8 +193,19 @@ class IRWebService:
             "rrf_k": self._state.rrf_k,
         }
 
-    def get_dataset_stats(self, dataset: str, doc_limit: int = 1000) -> dict[str, Any]:
+    def get_dataset_stats(self, dataset: str, doc_limit: int | None = None) -> dict[str, Any]:
         meta = AVAILABLE_DATASETS.get(dataset, {"id": dataset, "label": dataset})
+        limit = doc_limit if doc_limit is not None else config.FULL_DOC_COUNT
+        if dataset == config.DATASET_NAME:
+            return {
+                **meta,
+                "doc_count": config.FULL_DOC_COUNT,
+                "query_count": config.FULL_QUERY_LIMIT,
+                "doc_limit": limit,
+                "available": True,
+                "error": None,
+            }
+
         try:
             documents = load_documents(dataset_name=dataset, limit=doc_limit)
             queries = load_queries(dataset_name=dataset, limit=10_000)
@@ -206,7 +235,6 @@ class IRWebService:
             engine_model = _engine_model_name(model_key)
 
             if request.use_stub:
-                retriever = StubRetriever(model_name=engine_model)
                 from search_engine.search_service import SearchEngine
 
                 self._session = None
@@ -224,7 +252,12 @@ class IRWebService:
                 rrf_k = request.rrf_k if model_key == "hybrid" else None
                 bm25_k1 = request.bm25_k1 if model_key in ("bm25", "hybrid") else None
                 bm25_b = request.bm25_b if model_key in ("bm25", "hybrid") else None
-                self._engine_holder = SearchEngine(retrievers={engine_model: retriever})
+                self._engine_holder = SearchEngine(
+                    retrievers={
+                        model_name: StubRetriever(model_name=model_name)
+                        for model_name in config.MODEL_NAMES.values()
+                    }
+                )
             else:
                 documents = load_documents(
                     dataset_name=request.dataset,
@@ -291,6 +324,9 @@ class IRWebService:
                 hybrid_candidate_factor=hybrid_candidate_factor,
                 rrf_k=rrf_k,
             )
+            from query_refinement.spell_corrector import warm_spell_lexicon
+
+            warm_spell_lexicon()
             return self._state
 
     def preview_refinement(
@@ -299,7 +335,12 @@ class IRWebService:
         search_mode: str,
         options: RefinementOptions,
     ) -> dict[str, Any]:
-        return runtime_preview_refinement(query, search_mode, options)
+        return runtime_preview_refinement(
+            query,
+            search_mode,
+            options,
+            session=self._session,
+        )
 
     def search(self, request: SearchRequest) -> dict[str, Any]:
         if self._session is None and self._stub_engine_model is None:
@@ -369,6 +410,253 @@ class IRWebService:
                 "rrf_k": self._state.rrf_k,
             }
         return payload
+
+    # ------------------------------------------------------------------
+    # RAG chat (optional layer — independent from standard search)
+    # ------------------------------------------------------------------
+
+    def get_rag_config(self) -> dict[str, Any]:
+        from rag.llm_provider import OllamaProvider
+
+        rag_cfg = config.RAG
+        ollama = OllamaProvider(
+            model=rag_cfg.get("model", config.RAG_MODEL),
+            base_url=rag_cfg.get("ollama_base_url", "http://localhost:11434"),
+        )
+        chunk_store = (
+            self._session.chunk_vector_store
+            if self._session is not None
+            else None
+        )
+        chunk_count = chunk_store.chunk_count if chunk_store is not None else 0
+        rag_chunk_ready = chunk_store is not None and chunk_store.is_ready()
+        return {
+            "enabled": config.ENABLE_RAG,
+            "provider": rag_cfg.get("provider", config.RAG_PROVIDER),
+            "model": rag_cfg.get("model", config.RAG_MODEL),
+            "top_k": rag_cfg.get("top_k", config.RAG_TOP_K),
+            "max_context_chunks": rag_cfg.get("max_context_chunks", config.RAG_MAX_CONTEXT_CHUNKS),
+            "max_context_length": rag_cfg.get("max_context_length", config.RAG_MAX_CONTEXT_LENGTH),
+            "chunk_size": rag_cfg.get("chunk_size", config.RAG_CHUNK_SIZE),
+            "chunk_overlap": rag_cfg.get("chunk_overlap", config.RAG_CHUNK_OVERLAP),
+            "retrieval_mode": rag_cfg.get("retrieval_mode", config.RAG_RETRIEVAL_MODE),
+            "vector_store": rag_cfg.get("vector_store", config.RAG_VECTOR_STORE),
+            "chunk_embedding_model": rag_cfg.get(
+                "chunk_embedding_model",
+                config.RAG_CHUNK_EMBEDDING_MODEL,
+            ),
+            "max_tokens": rag_cfg.get("max_tokens", config.RAG_MAX_TOKENS),
+            "ollama_available": ollama.is_available(),
+            "ollama_base_url": rag_cfg.get("ollama_base_url", "http://localhost:11434"),
+            "rag_chunk_index_ready": rag_chunk_ready,
+            "rag_chunk_count": chunk_count,
+            "available_retrievers": (
+                self._session.engine.available_models
+                if self._session is not None
+                else (
+                    self._engine_holder.available_models
+                    if self._engine_holder is not None
+                    else list(config.MODEL_NAMES.values())
+                )
+            ),
+            "pipeline": [
+                "chunk_index",
+                "embedding",
+                "vector_store",
+                "chunk_retrieval",
+                "context_builder",
+                "llm",
+            ],
+            "models": list(MODEL_CATALOG.values()),
+            "indexed": self.is_indexed,
+        }
+
+    def build_rag_chunk_index(self, *, force_rebuild: bool = False) -> dict[str, Any]:
+        if self._session is None:
+            raise RuntimeError("Index not built. Build the standard index first.")
+        from runtime.rag_runtime import build_rag_chunk_index_for_session
+
+        with self._lock:
+            telemetry = build_rag_chunk_index_for_session(
+                self._session,
+                force_rebuild=force_rebuild,
+            )
+        return {
+            "status": "ready",
+            "rag_chunk_index_ready": True,
+            **telemetry,
+        }
+
+    def _resolve_llm_provider(self, rag_cfg: Any, *, use_mock_llm: bool) -> Any:
+        from rag.llm_provider import create_llm_provider
+
+        if use_mock_llm:
+            return create_llm_provider("mock")
+
+        provider = create_llm_provider(
+            rag_cfg.provider,
+            model=rag_cfg.model,
+            base_url=rag_cfg.ollama_base_url,
+            max_tokens=getattr(rag_cfg, "max_tokens", config.RAG_MAX_TOKENS),
+        )
+        if not provider.is_available():
+            raise RuntimeError(
+                "Ollama is not reachable. Start the server (ollama serve) and pull the model "
+                f"({rag_cfg.model!r}: ollama pull {rag_cfg.model})."
+            )
+        return provider
+
+    def create_chat_session(self, *, retriever_model: str | None = None) -> dict[str, Any]:
+        from rag.models import ChatSession
+
+        model = retriever_model or (self._state.model if self._state else "tfidf")
+        session = ChatSession(retriever_model=model)
+        if not hasattr(self, "_chat_sessions"):
+            self._chat_sessions: dict[str, Any] = {}
+        self._chat_sessions[session.session_id] = session
+        return session.to_dict()
+
+    def get_chat_session(self, session_id: str) -> dict[str, Any]:
+        session = self._get_chat_session(session_id)
+        return session.to_dict()
+
+    def clear_chat_session(self, session_id: str) -> dict[str, Any]:
+        session = self._get_chat_session(session_id)
+        session.clear()
+        return session.to_dict()
+
+    def rag_chat(
+        self,
+        *,
+        session_id: str,
+        message: str,
+        retriever_model: str | None = None,
+        use_mock_llm: bool = False,
+        search_mode: str = "basic",
+        refinement: RefinementOptions | None = None,
+        top_k: int | None = None,
+        retrieval_mode: str | None = None,
+    ) -> dict[str, Any]:
+        if self._session is None:
+            raise RuntimeError("Index not built. Build the index before using RAG chat.")
+
+        from rag.llm_provider import create_llm_provider
+        from rag.models import RAGConfig
+        from runtime.rag_runtime import rag_config_from_runtime, run_rag_chat
+
+        chat_session = self._get_chat_session(session_id)
+        if retriever_model:
+            chat_session.retriever_model = retriever_model
+
+        runtime_cfg = self._runtime_cfg or RuntimeConfig(mode="integrated")
+        rag_cfg = rag_config_from_runtime(runtime_cfg)
+        if top_k is not None:
+            rag_cfg.top_k = top_k
+        if retrieval_mode in ("chunk", "document"):
+            rag_cfg.retrieval_mode = retrieval_mode
+
+        llm = self._resolve_llm_provider(rag_cfg, use_mock_llm=use_mock_llm)
+
+        response = run_rag_chat(
+            self._session,
+            question=message,
+            chat_session=chat_session,
+            rag_config=rag_cfg,
+            llm_provider=llm,
+            search_mode="enhanced" if search_mode == "enhanced" else "basic",
+            refinement_options=refinement or RefinementOptions(),
+        )
+
+        results = [
+            _serialize_result(
+                result,
+                self._resolve_document,
+                message,
+                display_model=chat_session.retriever_model,
+            )
+            for result in response.retrieved_results
+        ]
+
+        return {
+            "session_id": chat_session.session_id,
+            "question": message,
+            "answer": response.answer,
+            "sources": [source.to_dict() for source in response.sources],
+            "retrieved_documents": results,
+            "model": chat_session.retriever_model,
+            "provider": response.provider,
+            "retrieved_count": response.retrieved_count,
+            "llm_mode": "mock" if use_mock_llm else rag_cfg.provider,
+            "context_metadata": response.metadata,
+            "messages": chat_session.to_dict()["messages"],
+        }
+
+    def rag_chat_stream(
+        self,
+        *,
+        session_id: str,
+        message: str,
+        retriever_model: str | None = None,
+        use_mock_llm: bool = False,
+        top_k: int | None = None,
+        retrieval_mode: str | None = None,
+    ):
+        if self._session is None:
+            raise RuntimeError("Index not built. Build the index before using RAG chat.")
+
+        from runtime.rag_runtime import build_rag_service_for_session, rag_config_from_runtime
+
+        chat_session = self._get_chat_session(session_id)
+        if retriever_model:
+            chat_session.retriever_model = retriever_model
+
+        runtime_cfg = self._runtime_cfg or RuntimeConfig(mode="integrated")
+        rag_cfg = rag_config_from_runtime(runtime_cfg)
+        if top_k is not None:
+            rag_cfg.top_k = top_k
+        if retrieval_mode in ("chunk", "document"):
+            rag_cfg.retrieval_mode = retrieval_mode
+
+        llm = self._resolve_llm_provider(rag_cfg, use_mock_llm=use_mock_llm)
+        model = chat_session.retriever_model
+        service = build_rag_service_for_session(
+            self._session,
+            rag_config=rag_cfg,
+            llm_provider=llm,
+            retriever_model=model,
+        )
+
+        chat_session.add_user_message(message)
+        results = service.retrieve(message, top_k=rag_cfg.top_k)
+        history = chat_session.recent_messages(rag_cfg.max_history_messages)
+
+        def token_generator():
+            from rag.context_builder import build_sources
+
+            tokens: list[str] = []
+            for token in service.stream_generate(
+                message,
+                ranked_results=results,
+                history=history[:-1],
+            ):
+                tokens.append(token)
+                yield token
+            answer = "".join(tokens).strip()
+            sources = build_sources(results, self._session.doc_map)
+            chat_session.add_assistant_message(answer, sources=sources)
+
+        return token_generator()
+
+    def _get_chat_session(self, session_id: str):
+        if not hasattr(self, "_chat_sessions"):
+            self._chat_sessions = {}
+        session = self._chat_sessions.get(session_id)
+        if session is None:
+            from rag.models import ChatSession
+
+            session = ChatSession(session_id=session_id)
+            self._chat_sessions[session_id] = session
+        return session
 
 
 def _run_stub_search(
@@ -473,7 +761,13 @@ def _presentation_from_enriched(
 ) -> dict[str, Any]:
     """Map runtime-enriched search rows to UI presentation fields."""
     full_text = str(enriched.get("full_text", ""))
-    title = str(enriched.get("title", enriched.get("doc_id", "")))
+    doc_id = str(enriched.get("doc_id", ""))
+    title = str(
+        enriched.get("title")
+        or display_title(title=None, text=full_text or None, doc_id=doc_id)
+    )
+    doc_label = str(enriched.get("doc_label") or display_doc_number(doc_id))
+    doc_number = enriched.get("doc_number", passage_number(doc_id))
     model_name = display_model or str(enriched.get("model", ""))
     score = float(enriched.get("score", 0.0))
     snippet = _build_snippet(full_text, query_text)
@@ -481,7 +775,9 @@ def _presentation_from_enriched(
     relevance = _relevance_level(score_pct)
     return {
         "rank": enriched.get("rank"),
-        "doc_id": enriched.get("doc_id"),
+        "doc_id": doc_id,
+        "doc_number": doc_number,
+        "doc_label": doc_label,
         "score": score,
         "score_percentage": score_pct,
         "relevance_level": relevance,
@@ -503,7 +799,13 @@ def _serialize_result(
 ) -> dict[str, Any]:
     doc = resolve_document(result.doc_id)
     full_text = doc.text if doc else ""
-    title = doc.title if doc and doc.title else result.doc_id
+    title = display_title(
+        title=doc.title if doc else None,
+        text=full_text or None,
+        doc_id=result.doc_id,
+    )
+    doc_label = display_doc_number(result.doc_id)
+    doc_number = passage_number(result.doc_id)
     snippet = _build_snippet(full_text, query_text)
     score_pct = _score_to_percentage(result.score, result.model)
     relevance = _relevance_level(score_pct)
@@ -511,6 +813,8 @@ def _serialize_result(
     return {
         "rank": result.rank,
         "doc_id": result.doc_id,
+        "doc_number": doc_number,
+        "doc_label": doc_label,
         "score": round(result.score, 4),
         "score_percentage": score_pct,
         "relevance_level": relevance,

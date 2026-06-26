@@ -59,7 +59,7 @@ def test_runtime_evaluation_artifact_save_writes_json_csv_markdown(tmp_path: Pat
 def test_runtime_evaluation_artifact_to_dict_is_deterministic() -> None:
     artifact = RuntimeEvaluationArtifact.from_runtime_run(
         mode="evaluation",
-        dataset_name="beir/scifact",
+        dataset_name=config.DATASET_NAME,
         model="tfidf",
         doc_limit=100,
         query_limit=20,

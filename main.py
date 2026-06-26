@@ -63,15 +63,15 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--enable-prf",
         action="store_true",
-        help="Enable PRF query refinement (lexical models only; default off).",
+        help="Enable PRF query refinement (lexical + hybrid models; default off).",
     )
     parser.add_argument(
-        "--build-index-only",
+        "--enable-wordnet",
         action="store_true",
-        help="Build index/cache only; skip query loop and evaluation.",
+        help="Enable WordNet query expansion in integrated / evaluation mode.",
     )
     parser.add_argument(
-        "--ingest-documents",
+        "--enable-embedding",
         action="store_true",
         help="Ingest the official dataset corpus into PostgreSQL (no retrieval run).",
     )
@@ -154,6 +154,53 @@ def _parse_args() -> argparse.Namespace:
         default=50,
         metavar="N",
         help="Query limit when --ablation is set.",
+    )
+    parser.add_argument(
+        "--refinement-eval",
+        action="store_true",
+        help=(
+            "Compare baseline vs WordNet-only vs embedding-only vs PRF-only "
+            "vs full refinement pipeline."
+        ),
+    )
+    parser.add_argument(
+        "--refinement-eval-doc-limit",
+        type=int,
+        default=1000,
+        metavar="N",
+        help="Document limit when --refinement-eval is set.",
+    )
+    parser.add_argument(
+        "--refinement-eval-query-limit",
+        type=int,
+        default=50,
+        metavar="N",
+        help="Query limit when --refinement-eval is set.",
+    )
+    parser.add_argument(
+        "--rag-eval",
+        action="store_true",
+        help="Compare baseline retrieval vs RAG retrieval (IR metrics + coverage).",
+    )
+    parser.add_argument(
+        "--rag-eval-doc-limit",
+        type=int,
+        default=1000,
+        metavar="N",
+        help="Document limit when --rag-eval is set.",
+    )
+    parser.add_argument(
+        "--rag-eval-query-limit",
+        type=int,
+        default=50,
+        metavar="N",
+        help="Query limit when --rag-eval is set.",
+    )
+    parser.add_argument(
+        "--rag-eval-model",
+        choices=["tfidf", "bm25", "embedding", "hybrid"],
+        default="bm25",
+        help="Retriever model when --rag-eval is set.",
     )
     parser.add_argument(
         "--error-analysis",
@@ -275,6 +322,31 @@ if __name__ == "__main__":
             models=list(config.MODEL_NAMES.values()),
         )
         run_ablation_study(ablation_cfg)
+    elif args.refinement_eval:
+        from benchmark.refinement_evaluation import (
+            RefinementEvalStudyConfig,
+            run_refinement_evaluation,
+        )
+
+        eval_cfg = RefinementEvalStudyConfig(
+            dataset_name=config.DATASET_NAME,
+            doc_limit=args.refinement_eval_doc_limit,
+            query_limit=args.refinement_eval_query_limit,
+            top_k=args.top_k,
+            models=list(config.MODEL_NAMES.values()),
+        )
+        run_refinement_evaluation(eval_cfg)
+    elif args.rag_eval:
+        from benchmark.rag_evaluation import RAGEvalStudyConfig, run_rag_evaluation
+
+        rag_eval_cfg = RAGEvalStudyConfig(
+            dataset_name=config.DATASET_NAME,
+            doc_limit=args.rag_eval_doc_limit,
+            query_limit=args.rag_eval_query_limit,
+            top_k=args.top_k,
+            model=config.MODEL_NAMES.get(args.rag_eval_model, args.rag_eval_model),
+        )
+        run_rag_evaluation(rag_eval_cfg)
     elif args.benchmark:
         from benchmark.config import BenchmarkConfig
         from benchmark.runner import run_benchmark
@@ -294,7 +366,8 @@ if __name__ == "__main__":
             query_limit=query_limit,
             top_k=args.top_k,
             enable_prf=args.enable_prf,
-            build_only=args.build_index_only,
+            enable_wordnet_expansion=args.enable_wordnet,
+            enable_embedding_expansion=args.enable_embedding,
             hybrid_mode=args.hybrid_mode or config.HYBRID_PARAMS["mode"],
             hybrid_fusion=args.hybrid_fusion or config.HYBRID_PARAMS["fusion_strategy"],
         )

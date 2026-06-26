@@ -27,9 +27,7 @@ import math
 import statistics
 import time
 from pathlib import Path
-from typing import Any
-
-import psutil
+from typing import Any, Callable
 
 import config
 from dataset.loader import load_documents, load_queries, load_qrels
@@ -246,6 +244,16 @@ def _build_retriever(
 build_retriever = _build_retriever
 
 
+def _process_rss_mb() -> float:
+    """Return current process RSS in MiB (0.0 when psutil is unavailable)."""
+    try:
+        import psutil
+
+        return psutil.Process().memory_info().rss / (1024 * 1024)
+    except Exception:
+        return 0.0
+
+
 def execute_query_search(
     query: Query,
     *,
@@ -257,33 +265,60 @@ def execute_query_search(
     retriever: Any,
     prf_context: Any | None = None,
     prf_state: Any | None = None,
+    runtime_context: Any | None = None,
+    preprocessing: Any | None = None,
+    documents: dict[str, Any] | None = None,
+    log_refinement: Callable[[list[str]], None] | None = None,
 ) -> list[SearchResult]:
-    """Run one query through the same refine/search/PRF path as ``EngineRuntime``."""
-    from pipeline.prf_orchestration import orchestrate_prf_search
+    """Run one query through the enhanced refinement + retrieval path."""
+    from pipeline.refinement_execution import execute_enhanced_query
+    from query_refinement.refinement_logging import format_refinement_log_lines
 
     refiner_config = query_refiner.config
     if prf_state is None:
         from preprocessing.preprocessing_manager import create_preprocessing_manager
 
-        preprocessing = create_preprocessing_manager("integrated")
+        preprocessing = preprocessing or create_preprocessing_manager("integrated")
         prf_state = resolve_prf_runtime_state(refiner_config, model, preprocessing)
+
+    if (
+        runtime_context is None
+        and documents is not None
+        and preprocessing is not None
+        and (
+            refiner_config.embedding_expansion_enabled()
+            or refiner_config.prf_expansion_enabled()
+        )
+    ):
+        from runtime.refinement_context import build_refinement_runtime_context
+
+        runtime_context, built_prf = build_refinement_runtime_context(
+            refinement_config=refiner_config,
+            model_name=model,
+            retriever=retriever,
+            documents=documents,
+            preprocessing=preprocessing,
+            engine=engine,
+        )
+        if prf_context is None:
+            prf_context = built_prf
 
     prf_active = should_run_prf_orchestration(prf_state, prf_context)
 
-    if prf_active:
-        orchestrated = orchestrate_prf_search(
-            query,
-            query_refiner=query_refiner,
-            retriever=retriever,
-            prf_context=prf_context,
-            top_k=top_k,
-            search=lambda text, k: engine.search(text, model=model, top_k=k),
-        )
-        return ranker.rank(orchestrated.final_results)
+    outcome = execute_enhanced_query(
+        query,
+        refiner=query_refiner,
+        search=lambda text, k: engine.search(text, model=model, top_k=k),
+        top_k=top_k,
+        runtime_context=runtime_context,
+        prf_context=prf_context,
+        prf_pipeline_active=prf_active,
+    )
 
-    refined = query_refiner.refine(query)
-    results = engine.search(refined.query.text, model=model, top_k=top_k)
-    return ranker.rank(results)
+    if log_refinement is not None and outcome.refinement_trace:
+        log_refinement(format_refinement_log_lines(outcome.refinement_trace))
+
+    return ranker.rank(outcome.ranked_results)
 
 
 # ---------------------------------------------------------------------------
@@ -376,12 +411,12 @@ class EngineRuntime:
         # ── 1. Dataset ────────────────────────────────────────────────
         self._log("1. Loading dataset …")
         t0 = time.monotonic()
-        ram_before_mb = psutil.Process().memory_info().rss / (1024 * 1024)
+        ram_before_mb = _process_rss_mb()
         documents = load_documents(limit=doc_limit, dataset_name=dataset_name)
         queries = load_queries(limit=query_limit, dataset_name=dataset_name)
         qrels = load_qrels(dataset_name=dataset_name)
         load_documents_seconds = time.monotonic() - t0
-        ram_after_load_mb = psutil.Process().memory_info().rss / (1024 * 1024)
+        ram_after_load_mb = _process_rss_mb()
         self._log(
             f"   {len(documents)} docs, {len(queries)} queries, "
             f"{len(qrels)} qrel groups  ({load_documents_seconds:.1f}s)"
@@ -434,7 +469,7 @@ class EngineRuntime:
         )
         self._validate_no_stub_leakage(retriever)
         indexing_seconds = time.monotonic() - t0
-        ram_after_index_mb = psutil.Process().memory_info().rss / (1024 * 1024)
+        ram_after_index_mb = _process_rss_mb()
         self._log(f"   Retriever ready ({indexing_seconds:.1f}s, RAM {ram_after_index_mb:.0f} MB)")
 
         if self._cfg.build_only:
@@ -487,7 +522,22 @@ class EngineRuntime:
         failed: list[str] = []
 
         prf_context = None
-        if prf_state.pipeline_active:
+        runtime_context = None
+        if (
+            refinement_config.embedding_expansion_enabled()
+            or refinement_config.prf_expansion_enabled()
+        ):
+            from runtime.refinement_context import build_refinement_runtime_context
+
+            runtime_context, prf_context = build_refinement_runtime_context(
+                refinement_config=refinement_config,
+                model_name=model,
+                retriever=retriever,
+                documents=doc_map,
+                preprocessing=preprocessing,
+                engine=engine,
+            )
+        if prf_state.pipeline_active and prf_context is None:
             prf_context = build_prf_context_for_model(
                 model_name=model,
                 retriever=retriever,
@@ -495,12 +545,33 @@ class EngineRuntime:
                 resolve_doc_text=resolve_doc_text_from_resolver(document_resolver),
             )
 
+        any_advanced = any(
+            (
+                refinement_config.wordnet_expansion_enabled(),
+                refinement_config.embedding_expansion_enabled(),
+                refinement_config.prf_expansion_enabled(),
+            )
+        )
+        logged_refinement_sample = False
+
         query_latencies_ms: list[float] = []
         t_queries = time.monotonic()
 
         for query in queries:
             try:
                 t_q = time.monotonic()
+
+                def _log_refinement(lines: list[str]) -> None:
+                    nonlocal logged_refinement_sample
+                    if not self._cfg.verbose or not any_advanced:
+                        return
+                    if logged_refinement_sample and len(queries) > 1:
+                        return
+                    logged_refinement_sample = True
+                    self._log(f"   Refinement trace ({query.query_id}):")
+                    for line in lines:
+                        self._log(line)
+
                 ranked = execute_query_search(
                     query,
                     model=model,
@@ -511,6 +582,10 @@ class EngineRuntime:
                     retriever=retriever,
                     prf_context=prf_context,
                     prf_state=prf_state,
+                    runtime_context=runtime_context,
+                    preprocessing=preprocessing,
+                    documents=doc_map,
+                    log_refinement=_log_refinement,
                 )
                 query_latencies_ms.append((time.monotonic() - t_q) * 1000.0)
                 run_results[query.query_id] = ranked

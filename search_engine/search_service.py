@@ -80,6 +80,10 @@ class SearchEngine:
         """Return True if a retriever is registered under the given name."""
         return name in self._retrievers
 
+    def get_retriever(self, model: str) -> Retriever:
+        """Return the retriever registered for ``model``."""
+        return self._get_retriever(model)
+
     def search(
         self,
         query: str | Query,

@@ -21,12 +21,9 @@ class WeightedFeedbackDoc:
     tokens: Tokens
 
 # PRF extracts lexical tokens from feedback documents; dense-only paths are not supported.
-PRF_LEXICAL_MODELS: frozenset[str] = frozenset({"tfidf", "bm25"})
+PRF_LEXICAL_MODELS: frozenset[str] = frozenset({"tfidf", "bm25", "hybrid"})
 PRF_EMBEDDING_DISABLED_MESSAGE = (
     "PRF disabled for embedding model: lexical-only design"
-)
-PRF_HYBRID_DISABLED_MESSAGE = (
-    "PRF disabled for hybrid model by default: requires lexical profile injection"
 )
 
 
@@ -54,8 +51,6 @@ def explicit_prf_disable_message(model_name: str, reason: str) -> str | None:
     """Return a user-visible disable message for unsupported PRF models."""
     if model_name == "embedding":
         return PRF_EMBEDDING_DISABLED_MESSAGE
-    if model_name == "hybrid":
-        return PRF_HYBRID_DISABLED_MESSAGE
     if reason == "lexical_retrieval_only":
         return f"PRF disabled for {model_name!r}: lexical-only design"
     if reason == "not_in_enabled_models":
