@@ -32,6 +32,11 @@
     </div>
 
     <div class="navbar-center">
+      <nav class="app-nav" aria-label="Main views">
+        <button class="app-nav-btn active" type="button" data-view="search">Search</button>
+        <button class="app-nav-btn" type="button" data-view="evaluation">📊 Evaluation Dashboard</button>
+      </nav>
+      <div class="nav-divider"></div>
       <div class="nav-indicator">
         <span class="indicator-label">Dataset</span>
         <span class="indicator-value" id="navDataset">—</span>
@@ -71,6 +76,10 @@
       <div class="sidebar-header">
         <h2>Search Configuration</h2>
         <p>Configure dataset, model, and retrieval options</p>
+        <div class="sidebar-view-switch" aria-label="App views">
+          <button class="sidebar-view-btn active" type="button" data-view="search">Search</button>
+          <button class="sidebar-view-btn" type="button" data-view="evaluation">📊 Dashboard</button>
+        </div>
       </div>
 
       <!-- Card 1: Dataset -->
@@ -212,7 +221,7 @@
     </aside>
 
     <!-- Main Content -->
-    <main class="main-content">
+    <main class="main-content" id="searchView">
       <!-- Hero Search -->
       <section class="hero-search">
         <h1>Search Across Your Datasets</h1>
@@ -294,6 +303,92 @@
         <div class="results-list" id="resultsList"></div>
       </section>
     </main>
+
+    <!-- Evaluation Analysis Dashboard -->
+    <main class="dashboard-content hidden" id="dashboardView">
+      <section class="dashboard-hero">
+        <h1>📊 Evaluation Analysis Dashboard</h1>
+        <p class="hero-subtitle">
+          Visual comparison of saved evaluation runs — read-only, no re-indexing or re-evaluation.
+        </p>
+        <div class="dashboard-meta" id="dashboardMeta">
+          <button class="btn-secondary dashboard-back" type="button" id="backToSearchBtn">← Back to Search</button>
+          <span class="meta-pill" id="dashboardRunCount">— runs</span>
+          <span class="meta-pill" id="dashboardDataset">—</span>
+          <button class="btn-secondary" type="button" id="refreshDashboardBtn">Refresh data</button>
+        </div>
+      </section>
+
+      <div class="dashboard-tabs" id="dashboardTabs" role="tablist">
+        <button class="dashboard-tab active" type="button" data-tab="overview" role="tab">Overview</button>
+        <button class="dashboard-tab" type="button" data-tab="comparison" role="tab">Model Comparison</button>
+        <button class="dashboard-tab" type="button" data-tab="prf" role="tab">PRF Analysis</button>
+        <button class="dashboard-tab" type="button" data-tab="hybrid" role="tab">Hybrid Analysis</button>
+        <button class="dashboard-tab" type="button" data-tab="tradeoff" role="tab">Tradeoff Analysis</button>
+      </div>
+
+      <div class="dashboard-panel active" id="panel-overview" role="tabpanel">
+        <div class="overview-grid" id="overviewCards"></div>
+        <div class="chart-grid two-col">
+          <div class="chart-card"><div id="chartOverviewMap" class="plot-host"></div></div>
+          <div class="chart-card"><div id="chartOverviewNdcg" class="plot-host"></div></div>
+        </div>
+      </div>
+
+      <div class="dashboard-panel" id="panel-comparison" role="tabpanel">
+        <div class="table-card">
+          <h3>Model Comparison (sorted by NDCG@10)</h3>
+          <div class="table-wrap">
+            <table class="metrics-table" id="comparisonTable">
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th>MAP@10</th>
+                  <th>NDCG@10</th>
+                  <th>Precision@10</th>
+                  <th>Recall@10</th>
+                  <th>Avg latency (ms)</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="chart-grid two-col">
+          <div class="chart-card"><div id="chartMapBar" class="plot-host"></div></div>
+          <div class="chart-card"><div id="chartNdcgBar" class="plot-host"></div></div>
+        </div>
+      </div>
+
+      <div class="dashboard-panel" id="panel-prf" role="tabpanel">
+        <div class="chart-card full"><div id="chartPrfImpact" class="plot-host"></div></div>
+        <p class="panel-hint hidden" id="prfEmptyHint">No paired PRF / non-PRF runs found for TF-IDF or BM25.</p>
+      </div>
+
+      <div class="dashboard-panel" id="panel-hybrid" role="tabpanel">
+        <div class="chart-card full"><div id="chartHybridAblation" class="plot-host"></div></div>
+        <p class="panel-hint hidden" id="hybridEmptyHint">
+          Hybrid ablation requires runs with hybrid_mode and fusion_type (e.g. full_benchmark artifacts).
+        </p>
+      </div>
+
+      <div class="dashboard-panel" id="panel-tradeoff" role="tabpanel">
+        <div class="tradeoff-controls">
+          <label for="tradeoffMetric">Quality metric</label>
+          <select id="tradeoffMetric" class="select-input compact">
+            <option value="tradeoff_ndcg">NDCG@10</option>
+            <option value="tradeoff_map">MAP@10</option>
+          </select>
+        </div>
+        <div class="chart-card full"><div id="chartTradeoff" class="plot-host"></div></div>
+        <p class="panel-hint hidden" id="tradeoffEmptyHint">Latency data not available in saved artifacts.</p>
+      </div>
+
+      <div class="dashboard-empty hidden" id="dashboardEmpty">
+        <h3>No evaluation artifacts found</h3>
+        <p>Run evaluation via the CLI or runtime and save results under <code>results/metrics/</code>.</p>
+      </div>
+    </main>
   </div>
 
   <!-- Document Modal -->
@@ -339,6 +434,8 @@
     <p id="loadingText">Processing...</p>
   </div>
 
-  <script src="/static/app.js?v=6"></script>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+  <script src="/static/app.js?v=7"></script>
+  <script src="/static/dashboard.js?v=1"></script>
 </body>
 </html>

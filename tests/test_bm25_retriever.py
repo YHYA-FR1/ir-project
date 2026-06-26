@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 from retrieval.bm25_retriever import BM25Retriever
 from utils.contract_validation import validate_retriever_contract
 from utils.schemas import SearchResult
@@ -47,6 +49,25 @@ def test_no_match_query_does_not_crash(mock_documents) -> None:
 
     assert isinstance(results, list)
     assert len(results) <= 5
+
+
+def test_warm_start_skips_corpus_tokenization(mock_documents) -> None:
+    """Injected index must not re-tokenize documents (warm cache path)."""
+    from indexing.bm25_index import BM25Index
+    from preprocessing.preprocessing_manager import create_preprocessing_manager
+
+    preprocessing = create_preprocessing_manager("integrated")
+    tokenized = [preprocessing.lexical.process_document(doc.text) for doc in mock_documents]
+    index = BM25Index()
+    index.build(mock_documents, tokenized)
+
+    with patch.object(BM25Retriever, "_tokenize_documents") as mock_tok:
+        retriever = BM25Retriever(mock_documents, index=index)
+        mock_tok.assert_not_called()
+
+    results = retriever.search("python programming", top_k=3)
+    assert results
+    assert all(result.model == "bm25" for result in results)
 
 
 def test_passes_contract_validation(mock_documents) -> None:

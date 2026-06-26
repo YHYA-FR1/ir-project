@@ -30,6 +30,7 @@ from runtime.prf_mode import (
     apply_prf_support_to_config,
     build_prf_context_for_model,
     format_prf_skip_note,
+    resolve_doc_text_from_map,
 )
 from dataset.loader import load_documents, load_queries, load_qrels
 from evaluation.evaluation_service import EvaluationService
@@ -222,8 +223,8 @@ class AblationRunner:
             prf_context = build_prf_context_for_model(
                 model_name=model,
                 retriever=retriever,
-                documents=doc_map,
                 preprocessing=preprocessing,
+                resolve_doc_text=resolve_doc_text_from_map(doc_map),
             )
             if runtime_context is None:
                 runtime_context = merge_runtime_context(embedding=None, prf=prf_context)

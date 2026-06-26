@@ -46,6 +46,7 @@ from runtime.prf_mode import (
     format_prf_skip_note,
     format_prf_status_line,
     refinement_config_for_runtime,
+    resolve_doc_text_from_resolver,
     resolve_prf_runtime_state,
     should_run_prf_orchestration,
 )
@@ -73,7 +74,7 @@ def _build_retriever(
     bm25_k1: float | None = None,
     bm25_b: float | None = None,
     log: Any | None = None,
-    cache_telemetry: dict[str, str] | None = None,
+    cache_telemetry: dict[str, Any] | None = None,
     runtime_cfg: RuntimeConfig | None = None,
     preprocessing_mode: str = "integrated",
 ) -> Any:
@@ -122,6 +123,24 @@ def _build_retriever(
         elif modes and all(mode == "warm" for mode in modes):
             cache_telemetry["cache_mode"] = "warm"
 
+    def _merge_component_telemetry(component: dict[str, Any], *, prefix: str = "") -> None:
+        if cache_telemetry is None:
+            return
+        for key, value in component.items():
+            if key == "cache_mode":
+                continue
+            dest = f"{prefix}{key}" if prefix else key
+            cache_telemetry[dest] = value
+
+    def _log_phase_timings(telemetry: dict[str, Any] | None) -> None:
+        if telemetry is None or log is None:
+            return
+        phases = telemetry.get("phase_timings_seconds")
+        if not isinstance(phases, dict) or not phases:
+            return
+        for name, seconds in phases.items():
+            log(f"   phase {name}: {seconds:.3f}s")
+
     if model_name == config.MODEL_NAMES["tfidf"]:
         component_telemetry: dict[str, str] = {}
         retriever = build_tfidf_retriever(
@@ -152,6 +171,8 @@ def _build_retriever(
             **cache_kwargs,
         )
         _finalize_cache_telemetry({"bm25": component_telemetry.get("cache_mode", "cold")})
+        _merge_component_telemetry(component_telemetry)
+        _log_phase_timings(component_telemetry)
         return retriever
 
     if model_name == config.MODEL_NAMES["embedding"]:
@@ -175,7 +196,7 @@ def _build_retriever(
         from retrieval.hybrid_retriever import HybridConfig, HybridRetriever
 
         preprocessing.hybrid_bundle()
-        bm25_telemetry: dict[str, str] = {}
+        bm25_telemetry: dict[str, Any] = {}
         emb_telemetry: dict[str, str] = {}
         bm25 = build_bm25_retriever(
             documents,
@@ -205,6 +226,8 @@ def _build_retriever(
                 "embedding": emb_telemetry.get("cache_mode", "cold"),
             }
         )
+        _merge_component_telemetry(bm25_telemetry, prefix="bm25_")
+        _log_phase_timings(bm25_telemetry)
         hybrid_cfg = HybridConfig(
             mode=hybrid_mode or config.HYBRID_PARAMS["mode"],
             fusion_strategy=hybrid_fusion or config.HYBRID_PARAMS["fusion_strategy"],
@@ -390,7 +413,7 @@ class EngineRuntime:
         # ── 3. Retriever + SearchEngine ───────────────────────────────
         self._log(f"2. Building retriever ({model}) …")
         t0 = time.monotonic()
-        cache_telemetry: dict[str, str] = {}
+        cache_telemetry: dict[str, Any] = {}
         retriever = _build_retriever(
             model,
             documents,
@@ -462,15 +485,14 @@ class EngineRuntime:
         self._log(f"3. Running pipeline on {len(queries)} queries …")
         run_results: RunResults = {}
         failed: list[str] = []
-        doc_map = document_resolver.in_memory_map()
 
         prf_context = None
         if prf_state.pipeline_active:
             prf_context = build_prf_context_for_model(
                 model_name=model,
                 retriever=retriever,
-                documents=doc_map,
                 preprocessing=preprocessing,
+                resolve_doc_text=resolve_doc_text_from_resolver(document_resolver),
             )
 
         query_latencies_ms: list[float] = []

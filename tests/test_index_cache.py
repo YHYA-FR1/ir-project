@@ -21,6 +21,7 @@ from indexing.index_cache import (
     cache_is_valid,
     cache_path_for_key,
     corpus_fingerprint,
+    find_compatible_cache_path,
     invalidate_cache,
     metadata_matches,
     resolve_cache_start_mode,
@@ -385,4 +386,68 @@ def test_embedding_warm_start_reuses_vectors(
         )
         assert encode.call_count == first_encode_calls
         assert first.search("python", top_k=2) == second.search("python", top_k=2)
+
+
+def test_serial_hybrid_lookup_reuses_legacy_parallel_bm25_cache(
+    mock_documents,
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    """Hybrid serial must warm-start from caches built under parallel hybrid tags."""
+    monkeypatch.setattr(config, "BM25_MODEL_DIR", tmp_path / "bm25")
+    preprocessing = create_preprocessing_manager("integrated")
+    from runtime.runtime_mode import RuntimeConfig
+
+    parallel_cfg = RuntimeConfig(
+        mode="integrated",
+        model=config.MODEL_NAMES["hybrid"],
+        dataset_name=config.DATASET_NAME,
+        hybrid_mode="parallel",
+        hybrid_fusion="rrf",
+    )
+    build_bm25_retriever(
+        mock_documents,
+        preprocessing,
+        dataset_name=config.DATASET_NAME,
+        use_cache=True,
+        invalidate_cache_flag=False,
+        k1=config.BM25_PARAMS["k1"],
+        b=config.BM25_PARAMS["b"],
+        runtime_cfg=parallel_cfg,
+    )
+
+    serial_cfg = RuntimeConfig(
+        mode="integrated",
+        model=config.MODEL_NAMES["hybrid"],
+        dataset_name=config.DATASET_NAME,
+        hybrid_mode="serial",
+        hybrid_fusion="weighted",
+    )
+    serial_key = make_cache_key(
+        model=config.MODEL_NAMES["bm25"],
+        dataset_name=config.DATASET_NAME,
+        documents=mock_documents,
+        preprocessing=preprocessing,
+        bm25_k1=config.BM25_PARAMS["k1"],
+        bm25_b=config.BM25_PARAMS["b"],
+        runtime_cfg=serial_cfg,
+    )
+    legacy_path = find_compatible_cache_path(serial_key)
+    assert legacy_path is not None
+
+    with patch("retrieval.bm25_retriever.BM25Retriever._tokenize_documents") as mock_tok:
+        telemetry: dict[str, str] = {}
+        build_bm25_retriever(
+            mock_documents,
+            preprocessing,
+            dataset_name=config.DATASET_NAME,
+            use_cache=True,
+            invalidate_cache_flag=False,
+            k1=config.BM25_PARAMS["k1"],
+            b=config.BM25_PARAMS["b"],
+            runtime_cfg=serial_cfg,
+            telemetry=telemetry,
+        )
+        mock_tok.assert_not_called()
+    assert telemetry.get("cache_mode") == "warm"
 

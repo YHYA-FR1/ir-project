@@ -7,6 +7,7 @@ This module does not execute retrieval — it resolves whether the orchestration
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -188,19 +189,40 @@ def apply_prf_support_to_config(
     return refinement_config, state
 
 
+def resolve_doc_text_from_map(doc_map: dict[str, Document]) -> Callable[[str], str]:
+    """Resolve feedback document text from an in-memory map (top-k lookups only)."""
+
+    def resolve(doc_id: str) -> str:
+        doc = doc_map.get(doc_id)
+        return doc.text if doc is not None else ""
+
+    return resolve
+
+
+def resolve_doc_text_from_resolver(resolver: Any) -> Callable[[str], str]:
+    """Resolve feedback document text via ``DocumentResolutionLayer``."""
+
+    def resolve(doc_id: str) -> str:
+        doc = resolver.resolve(doc_id)
+        return doc.text if doc is not None else ""
+
+    return resolve
+
+
 def build_prf_context_for_model(
     *,
     model_name: str,
     retriever: Any,
-    documents: dict[str, Document],
     preprocessing: PreprocessingManager,
+    resolve_doc_text: Callable[[str], str] | None = None,
 ) -> PRFContext:
-    """Build PRF context for lexical models (pipeline supplies feedback later)."""
+    """Build query-scoped PRF context (no corpus attachment at init time)."""
     return PRFContext(
         retriever=retriever,
         model_name=model_name,
-        documents=documents,
+        documents={},
         text_profile=preprocessing.lexical,
+        resolve_doc_text=resolve_doc_text,
     )
 
 

@@ -23,6 +23,7 @@ from runtime.prf_mode import (
     apply_prf_support_to_config,
     build_prf_context_for_model,
     format_prf_skip_note,
+    resolve_doc_text_from_resolver,
     resolve_prf_runtime_state,
     should_run_prf_orchestration,
 )
@@ -227,8 +228,8 @@ def run_interactive_search(
         prf_context = build_prf_context_for_model(
             model_name=model,
             retriever=session.retriever,
-            documents=session.doc_map,
             preprocessing=session.preprocessing,
+            resolve_doc_text=resolve_doc_text_from_resolver(session.document_resolver),
         )
     prf_active = should_run_prf_orchestration(prf_state, prf_context)
 

@@ -194,10 +194,79 @@ def _check_warm_start_skips_fit() -> SmokeCheckResult:
     return _with_temp_tfidf_root(_run)
 
 
+def _check_bm25_warm_start_skips_tokenization() -> SmokeCheckResult:
+    def _run() -> SmokeCheckResult:
+        documents = _sample_documents()
+        preprocessing = create_preprocessing_manager("integrated")
+        dataset_name = "__index_smoke_bm25__"
+
+        try:
+            from indexing.retriever_cache import build_bm25_retriever
+
+            build_bm25_retriever(
+                documents,
+                preprocessing,
+                dataset_name=dataset_name,
+                use_cache=True,
+                invalidate_cache_flag=False,
+                k1=config.BM25_PARAMS["k1"],
+                b=config.BM25_PARAMS["b"],
+            )
+
+            telemetry: dict[str, str] = {}
+            with patch("retrieval.bm25_retriever.BM25Retriever._tokenize_documents") as mock_tok:
+                with patch("indexing.bm25_index.BM25Index.build") as mock_build:
+                    build_bm25_retriever(
+                        documents,
+                        preprocessing,
+                        dataset_name=dataset_name,
+                        use_cache=True,
+                        invalidate_cache_flag=False,
+                        k1=config.BM25_PARAMS["k1"],
+                        b=config.BM25_PARAMS["b"],
+                        telemetry=telemetry,
+                    )
+                    if mock_tok.called:
+                        return SmokeCheckResult(
+                            "bm25 warm start skips tokenization",
+                            False,
+                            "BM25Retriever._tokenize_documents was called during warm start.",
+                        )
+                    if mock_build.called:
+                        return SmokeCheckResult(
+                            "bm25 warm start skips tokenization",
+                            False,
+                            "BM25Index.build was called during warm start.",
+                        )
+
+            if telemetry.get("cache_mode") != "warm":
+                return SmokeCheckResult(
+                    "bm25 warm start skips tokenization",
+                    False,
+                    f"Expected warm cache mode, got {telemetry.get('cache_mode')!r}.",
+                )
+            return SmokeCheckResult(
+                "bm25 warm start skips tokenization",
+                True,
+                "Warm start loaded cache without corpus tokenization or index rebuild.",
+            )
+        except Exception as exc:
+            return SmokeCheckResult("bm25 warm start skips tokenization", False, str(exc))
+
+    original_root = config.BM25_MODEL_DIR
+    with tempfile.TemporaryDirectory() as tmp:
+        config.BM25_MODEL_DIR = Path(tmp) / "bm25"
+        try:
+            return _run()
+        finally:
+            config.BM25_MODEL_DIR = original_root
+
+
 def run_smoke_checks() -> SmokeReport:
     report = SmokeReport()
     report.add(_check_cache_roundtrip())
     report.add(_check_warm_start_skips_fit())
+    report.add(_check_bm25_warm_start_skips_tokenization())
     return report
 
 

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 from preprocessing.preprocessing_manager import LexicalTextProfile
 from query_refinement.prf_feedback import FeedbackDocument
 from utils.schemas import Document, Qrels
+
+ResolveDocText = Callable[[str], str]
 
 
 @dataclass
@@ -23,13 +26,14 @@ class PRFContext:
     """
 
     model_name: str
-    documents: dict[str, Document]
+    documents: dict[str, Document] = field(default_factory=dict)
     text_profile: LexicalTextProfile | None = None
     feedback_documents: list[FeedbackDocument] | None = None
     idf_weights: dict[str, float] | None = None
     qrels: Qrels | None = None
     retriever: Any | None = field(default=None, repr=False)
     search_kwargs: dict[str, Any] = field(default_factory=dict, repr=False)
+    resolve_doc_text: ResolveDocText | None = field(default=None, repr=False)
 
     @property
     def feedback_results(self) -> list[FeedbackDocument] | None:

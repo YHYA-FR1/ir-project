@@ -11,6 +11,7 @@ const state = {
   indexed: false,
   dataset: 'beir/webis-touche2020/v2',
   currentDoc: null,
+  activeView: 'search',
 };
 
 const MODEL_ICONS = {
@@ -224,6 +225,31 @@ function formatDatasetLabel(id) {
 }
 
 // ── Events ──
+
+function setAppView(view) {
+  state.activeView = view;
+  const searchView = $('#searchView');
+  const dashboardView = $('#dashboardView');
+  const sidebar = $('#sidebar');
+
+  document.querySelectorAll('.app-nav-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === view);
+  });
+  document.querySelectorAll('.sidebar-view-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === view);
+  });
+
+  if (view === 'evaluation') {
+    hide(searchView);
+    show(dashboardView);
+    sidebar?.classList.add('collapsed-for-dashboard');
+    window.EvaluationDashboard?.onViewShown?.();
+  } else {
+    show(searchView);
+    hide(dashboardView);
+    sidebar?.classList.remove('collapsed-for-dashboard');
+  }
+}
 
 function bindEvents() {
   $('#themeToggle').addEventListener('click', toggleTheme);

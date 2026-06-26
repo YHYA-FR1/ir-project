@@ -69,9 +69,13 @@ class BM25Retriever(BaseRetriever):
 
             self._profile = StubPlaceholderProfile(PlaceholderTextPreprocessor())
         self._index = index or BM25Index(k1=k1, b=b)
-        self._tokenized_docs = self._tokenize_documents(documents)
         if index is None:
+            self._tokenized_docs = self._tokenize_documents(documents)
             self._index.build(documents, self._tokenized_docs)
+        else:
+            # Warm cache path: index already built and deserialized; query-time
+            # tokenization only — do not re-tokenize the full corpus.
+            self._tokenized_docs = []
 
     @property
     def text_profile(self) -> LexicalTextProfile:

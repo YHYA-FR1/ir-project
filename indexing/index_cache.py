@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -23,6 +23,69 @@ METADATA_FILENAME = "metadata.json"
 CacheStartMode = Literal["cold", "warm"]
 
 EMBEDDING_POOLING_STRATEGY = "sentence_transformer_mean"
+
+# Search-time flags — must not affect component index cache identity.
+QUERY_RUNTIME_FIELDS: frozenset[str] = frozenset(
+    {
+        "enable_prf",
+        "hybrid_mode",
+        "hybrid_fusion",
+        "hybrid_candidate_factor",
+        "hybrid_rrf_k",
+    }
+)
+
+# Backward-compatible alias used in docs and tests.
+HYBRID_RUNTIME_FIELDS: frozenset[str] = frozenset(
+    {
+        "hybrid_mode",
+        "hybrid_fusion",
+        "hybrid_candidate_factor",
+        "hybrid_rrf_k",
+    }
+)
+
+_COMPONENT_INDEX_MODELS: frozenset[str] = frozenset(
+    {
+        config.MODEL_NAMES["tfidf"],
+        config.MODEL_NAMES["bm25"],
+        config.MODEL_NAMES["embedding"],
+    }
+)
+
+
+def is_component_index_model(model: str) -> bool:
+    """Return True for persisted indexes whose bytes are independent of hybrid mode."""
+    return model in _COMPONENT_INDEX_MODELS
+
+
+def canonical_index_cache_key(key: IndexCacheKey) -> IndexCacheKey:
+    """Strip query-time runtime flags from component index cache keys."""
+    if not is_component_index_model(key.model):
+        return key
+    return replace(
+        key,
+        enable_prf=False,
+        hybrid_mode=None,
+        hybrid_fusion=None,
+        hybrid_candidate_factor=None,
+        hybrid_rrf_k=None,
+        identity_hash=None,
+    )
+
+
+def index_identity_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Metadata fields that describe index bytes (excludes hybrid search-time flags)."""
+    cleaned = {key: metadata[key] for key in sorted(metadata.keys()) if key != "identity_hash"}
+    for field in QUERY_RUNTIME_FIELDS:
+        cleaned.pop(field, None)
+    return cleaned
+
+
+def metadata_index_identity_matches(stored: dict[str, Any], key: IndexCacheKey) -> bool:
+    """Compare on-disk metadata to a key ignoring hybrid runtime-only fields."""
+    expected = index_identity_metadata(canonical_index_cache_key(key).to_metadata())
+    return index_identity_metadata(stored) == expected
 
 
 @dataclass(frozen=True)
@@ -96,9 +159,10 @@ def cache_root_for_model(model: str) -> Path:
 
 def cache_path_for_key(key: IndexCacheKey) -> Path:
     """Resolve the directory for one cache entry under config model paths."""
-    metadata = key.to_metadata()
+    canonical = canonical_index_cache_key(key)
+    metadata = canonical.to_metadata()
     identity = metadata["identity_hash"]
-    return cache_root_for_model(key.model) / _dataset_slug(key.dataset_name) / identity
+    return cache_root_for_model(canonical.model) / _dataset_slug(canonical.dataset_name) / identity
 
 
 def metadata_path(cache_path: Path) -> Path:
@@ -125,8 +189,49 @@ def metadata_matches(cache_path: Path, key: IndexCacheKey) -> bool:
     stored = read_metadata(cache_path)
     if stored is None:
         return False
+    if is_component_index_model(key.model):
+        return metadata_index_identity_matches(stored, key)
     expected = key.to_metadata()
     return stored == expected
+
+
+def _artifacts_present(cache_path: Path, model: str) -> bool:
+    if model == config.MODEL_NAMES["tfidf"]:
+        return artifact_exists(cache_path, stem=TFIDF_ARTIFACT_STEM)
+    if model == config.MODEL_NAMES["bm25"]:
+        return artifact_exists(cache_path, stem=BM25_ARTIFACT_STEM)
+    if model == config.MODEL_NAMES["embedding"]:
+        return (cache_path / "vectors.npz").is_file() and (
+            cache_path / "embedding_meta.json"
+        ).is_file()
+    return False
+
+
+def find_compatible_cache_path(key: IndexCacheKey) -> Path | None:
+    """Locate a valid on-disk cache for *key*, including legacy hybrid-tagged entries."""
+    canonical = canonical_index_cache_key(key)
+    primary = cache_path_for_key(canonical)
+    if cache_is_valid(primary, canonical):
+        return primary
+
+    root = cache_root_for_model(canonical.model) / _dataset_slug(canonical.dataset_name)
+    if not root.is_dir():
+        return None
+
+    for entry in sorted(root.iterdir()):
+        if not entry.is_dir():
+            continue
+        stored = read_metadata(entry)
+        if stored is None:
+            continue
+        if not metadata_index_identity_matches(stored, canonical):
+            continue
+        if not verify_artifact_manifest(entry):
+            continue
+        if not _artifacts_present(entry, canonical.model):
+            continue
+        return entry
+    return None
 
 
 def validate_cache_fingerprint(
@@ -163,13 +268,11 @@ def validate_cache_fingerprint(
     if metadata.get("dataset_name") != getattr(runtime_cfg, "dataset_name", None):
         raise ValueError("Cache dataset_name does not match runtime configuration")
 
-    if metadata.get("enable_prf") != bool(getattr(runtime_cfg, "enable_prf", False)):
-        raise ValueError("Cache enable_prf flag does not match runtime configuration")
+    if not is_component_index_model(cache_key.model):
+        if metadata.get("enable_prf") != bool(getattr(runtime_cfg, "enable_prf", False)):
+            raise ValueError("Cache enable_prf flag does not match runtime configuration")
 
-    if cache_key.model in (
-        config.MODEL_NAMES["bm25"],
-        config.MODEL_NAMES["hybrid"],
-    ):
+    if cache_key.model in (config.MODEL_NAMES["bm25"],):
         if metadata.get("bm25_k1") != getattr(runtime_cfg, "bm25_k1", None):
             raise ValueError("Cache bm25_k1 does not match runtime configuration")
         if metadata.get("bm25_b") != getattr(runtime_cfg, "bm25_b", None):
@@ -193,16 +296,7 @@ def cache_is_valid(cache_path: Path, key: IndexCacheKey) -> bool:
         return False
     if not verify_artifact_manifest(cache_path):
         return False
-
-    if key.model == config.MODEL_NAMES["tfidf"]:
-        return artifact_exists(cache_path, stem=TFIDF_ARTIFACT_STEM)
-    if key.model == config.MODEL_NAMES["bm25"]:
-        return artifact_exists(cache_path, stem=BM25_ARTIFACT_STEM)
-    if key.model == config.MODEL_NAMES["embedding"]:
-        return (cache_path / "vectors.npz").is_file() and (
-            cache_path / "embedding_meta.json"
-        ).is_file()
-    return False
+    return _artifacts_present(cache_path, key.model)
 
 
 def resolve_cache_start_mode(
@@ -215,7 +309,7 @@ def resolve_cache_start_mode(
     """Return warm when a valid on-disk cache can be loaded without rebuilding."""
     if not use_cache or invalidate:
         return "cold"
-    if cache_is_valid(cache_path, key):
+    if find_compatible_cache_path(key) is not None:
         return "warm"
     return "cold"
 
