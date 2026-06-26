@@ -9,7 +9,7 @@ from benchmark.ablation_adapters import merge_runtime_context, prf_context_with_
 from benchmark.ablation_config import AblationCondition
 from pipeline.prf_orchestration import (
     execute_prf_second_pass,
-    enrich_prf_context,
+    enrich_prf_context_query_scope,
     search_results_to_feedback_documents,
 )
 from query_refinement.base import ExpandedQuery
@@ -94,11 +94,12 @@ def _execute_with_prf(
     first_pass = search(pre_refined.query.text, feedback_k)
     feedback_documents = search_results_to_feedback_documents(
         first_pass,
-        prf_context.documents,
+        prf_context.documents if prf_context.documents else None,
         text_profile=prf_context.text_profile,
+        resolve_doc_text=prf_context.resolve_doc_text,
     )
 
-    enriched = enrich_prf_context(prf_context, prf_context.retriever)
+    enriched = enrich_prf_context_query_scope(prf_context, feedback_documents)
     prf_with_feedback = prf_context_with_feedback(enriched, feedback_documents)
     final_ctx = _merge_prf_into_context(runtime_context, prf_with_feedback)
     final_refined = refiner.refine(pre_refined.query, context=final_ctx)

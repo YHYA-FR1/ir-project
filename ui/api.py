@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 import config
 from dataset.loader import DatasetLoadError
+from ui.evaluation_dashboard import build_dashboard_payload, load_all_evaluation_results
 from ui.services import (
     AVAILABLE_DATASETS,
     MODEL_CATALOG,
@@ -235,6 +236,32 @@ async def refine_query(payload: RefinePayload) -> dict[str, Any]:
         search_mode=payload.search_mode,
         options=_refinement_from_payload(payload.refinement),
     )
+
+
+@app.get("/api/evaluation/dashboard")
+async def evaluation_dashboard() -> dict[str, Any]:
+    """Read-only evaluation analysis dashboard (saved artifacts only)."""
+    try:
+        return build_dashboard_payload()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/api/evaluation/results")
+async def evaluation_results() -> dict[str, Any]:
+    """Normalized evaluation rows as JSON records."""
+    try:
+        frame = load_all_evaluation_results()
+        return {
+            "count": int(len(frame)),
+            "rows": frame.to_dict(orient="records"),
+        }
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
 @app.post("/api/search")

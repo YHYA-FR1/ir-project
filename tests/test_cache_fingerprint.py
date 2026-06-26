@@ -54,7 +54,8 @@ def test_cache_key_changes_when_preprocessing_profile_changes(mock_documents) ->
     assert first.to_metadata()["identity_hash"] != second.to_metadata()["identity_hash"]
 
 
-def test_cache_key_changes_when_hybrid_runtime_flags_change(mock_documents) -> None:
+def test_hybrid_runtime_flags_do_not_change_component_index_keys(mock_documents) -> None:
+    """Hybrid serial/parallel are search-time only — BM25 cache identity is shared."""
     preprocessing = create_preprocessing_manager("integrated")
     parallel = make_cache_key(
         model=config.MODEL_NAMES["bm25"],
@@ -76,7 +77,7 @@ def test_cache_key_changes_when_hybrid_runtime_flags_change(mock_documents) -> N
         hybrid_mode="serial",
         hybrid_fusion="weighted",
     )
-    assert parallel.to_metadata()["identity_hash"] != serial.to_metadata()["identity_hash"]
+    assert parallel.to_metadata()["identity_hash"] == serial.to_metadata()["identity_hash"]
 
 
 def test_validate_cache_fingerprint_matches_runtime_config(mock_documents) -> None:

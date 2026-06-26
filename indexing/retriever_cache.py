@@ -13,13 +13,16 @@ from indexing.index_cache import (
     IndexCacheKey,
     artifact_files_for_model,
     cache_path_for_key,
+    canonical_index_cache_key,
     corpus_fingerprint,
+    find_compatible_cache_path,
     invalidate_cache,
-    resolve_cache_start_mode,
+    is_component_index_model,
     validate_cache_fingerprint,
     write_metadata,
 )
 from indexing.tfidf_index import TFIDF_VECTORIZER_FINGERPRINT, TfidfIndex
+from indexing.warm_start_timing import PhaseTimer
 from preprocessing.preprocessing_manager import PreprocessingManager
 from utils.schemas import Document
 
@@ -42,9 +45,29 @@ def _persist_cache_entry(
     label: str,
 ) -> None:
     cache_path.mkdir(parents=True, exist_ok=True)
-    write_metadata(cache_path, key)
+    write_metadata(cache_path, canonical_index_cache_key(key))
     write_artifact_manifest(cache_path, artifact_files_for_model(cache_path, key.model))
     logger(f"   Cold start: saved {label} cache to {cache_path}")
+
+
+def _resolve_warm_cache_path(
+    key: IndexCacheKey,
+    *,
+    use_cache: bool,
+    invalidate: bool,
+) -> Path | None:
+    if not use_cache:
+        return None
+    canonical = canonical_index_cache_key(key)
+    if invalidate:
+        existing = find_compatible_cache_path(key)
+        if existing is not None:
+            invalidate_cache(existing)
+        primary = cache_path_for_key(canonical)
+        if primary.exists():
+            invalidate_cache(primary)
+        return None
+    return find_compatible_cache_path(key)
 
 
 def _dataset_split(dataset_name: str) -> str:
@@ -105,6 +128,16 @@ def make_cache_key(
             hybrid_candidate_factor=getattr(runtime_cfg, "hybrid_candidate_factor", None),
             hybrid_rrf_k=getattr(runtime_cfg, "hybrid_rrf_k", None),
         )
+
+    if is_component_index_model(model):
+        runtime_flags = {
+            **runtime_flags,
+            "enable_prf": False,
+            "hybrid_mode": None,
+            "hybrid_fusion": None,
+            "hybrid_candidate_factor": None,
+            "hybrid_rrf_k": None,
+        }
 
     if model == config.MODEL_NAMES["embedding"]:
         key = IndexCacheKey(
@@ -200,17 +233,15 @@ def build_tfidf_retriever(
             hybrid_rrf_k=hybrid_rrf_k,
         )
         cache_path = cache_path_for_key(key)
-        if invalidate_cache_flag:
-            invalidate_cache(cache_path)
-        elif resolve_cache_start_mode(
-            cache_path,
+        warm_path = _resolve_warm_cache_path(
             key,
             use_cache=use_cache,
             invalidate=invalidate_cache_flag,
-        ) == "warm":
+        )
+        if warm_path is not None:
             index = TfidfIndex()
-            index.load(cache_path)
-            logger(f"   Warm start: loaded TF-IDF index from {cache_path}")
+            index.load(warm_path)
+            logger(f"   Warm start: loaded TF-IDF index from {warm_path}")
             if telemetry is not None:
                 telemetry["cache_mode"] = "warm"
             return TfidfRetriever(index=index, text_profile=profile)
@@ -228,6 +259,17 @@ def build_tfidf_retriever(
     return retriever
 
 
+def _attach_phase_timings(
+    telemetry: dict[str, Any] | None,
+    timer: PhaseTimer,
+) -> None:
+    if telemetry is None:
+        return
+    rounded = {name: round(seconds, 4) for name, seconds in timer.phases.items()}
+    telemetry["phase_timings_seconds"] = rounded
+    telemetry["phase_timings_total_seconds"] = round(timer.total(), 4)
+
+
 def build_bm25_retriever(
     documents: list[Document],
     preprocessing: PreprocessingManager,
@@ -238,7 +280,7 @@ def build_bm25_retriever(
     k1: float,
     b: float,
     log: LogFn = None,
-    telemetry: dict[str, str] | None = None,
+    telemetry: dict[str, Any] | None = None,
     preprocessing_mode: str = "integrated",
     runtime_cfg: Any | None = None,
     enable_prf: bool = False,
@@ -253,8 +295,10 @@ def build_bm25_retriever(
     profile = preprocessing.lexical
     key: IndexCacheKey | None = None
     cache_path: Path | None = None
+    timer = PhaseTimer()
 
     if dataset_name and use_cache:
+        timer.start("cache_key_and_fingerprint")
         key = make_cache_key(
             model=config.MODEL_NAMES["bm25"],
             dataset_name=dataset_name,
@@ -271,30 +315,61 @@ def build_bm25_retriever(
             hybrid_rrf_k=hybrid_rrf_k,
         )
         cache_path = cache_path_for_key(key)
-        if invalidate_cache_flag:
-            invalidate_cache(cache_path)
-        elif resolve_cache_start_mode(
-            cache_path,
+        timer.stop("cache_key_and_fingerprint")
+
+        warm_path = _resolve_warm_cache_path(
             key,
             use_cache=use_cache,
             invalidate=invalidate_cache_flag,
-        ) == "warm":
+        )
+        if warm_path is not None:
+            timer.start("cache_metadata_validation")
+            timer.stop("cache_metadata_validation")
+
+            timer.start("deserialize_bm25_index")
             loaded_index = BM25Index(k1=k1, b=b)
-            loaded_index.load(cache_path)
-            logger(f"   Warm start: loaded BM25 index from {cache_path}")
-            if telemetry is not None:
-                telemetry["cache_mode"] = "warm"
-            return BM25Retriever(
-                documents,
+            loaded_index.load(warm_path)
+            timer.stop("deserialize_bm25_index")
+
+            hybrid_serial = (
+                runtime_cfg is not None
+                and getattr(runtime_cfg, "model", None) == config.MODEL_NAMES["hybrid"]
+                and getattr(runtime_cfg, "hybrid_mode", None) == "serial"
+            )
+            if hybrid_serial:
+                logger(
+                    "   Serial mode forced warm-start index usage "
+                    "(cached BM25Index — corpus documents ignored)"
+                )
+            elif len(documents) > 0:
+                logger(
+                    "   Warm start: corpus documents ignored — using deserialized BM25Index"
+                )
+
+            timer.start("restore_bm25_retriever")
+            retriever = BM25Retriever(
+                [],
                 text_profile=profile,
                 index=loaded_index,
                 k1=k1,
                 b=b,
             )
+            timer.stop("restore_bm25_retriever")
+
+            logger(f"   Warm start: loaded BM25 index from {warm_path}")
+            if telemetry is not None:
+                telemetry["cache_mode"] = "warm"
+            _attach_phase_timings(telemetry, timer)
+            for line in timer.format_report(title="BM25 warm-start phases").splitlines():
+                logger(f"   {line}")
+            return retriever
 
     if telemetry is not None:
         telemetry["cache_mode"] = "cold"
+    timer.start("cold_index_construction")
     retriever = BM25Retriever(documents, text_profile=profile, k1=k1, b=b)
+    timer.stop("cold_index_construction")
+    _attach_phase_timings(telemetry, timer)
 
     if dataset_name and use_cache and key is not None and cache_path is not None:
         retriever._index.save(cache_path)
@@ -345,22 +420,20 @@ def build_embedding_retriever(
             hybrid_rrf_k=hybrid_rrf_k,
         )
         cache_path = cache_path_for_key(key)
-        if invalidate_cache_flag:
-            invalidate_cache(cache_path)
-        elif resolve_cache_start_mode(
-            cache_path,
+        warm_path = _resolve_warm_cache_path(
             key,
             use_cache=use_cache,
             invalidate=invalidate_cache_flag,
-        ) == "warm":
+        )
+        if warm_path is not None:
             loaded = EmbeddingRetriever.load_cached(
                 documents,
-                cache_path,
+                warm_path,
                 text_profile=profile,
                 model_name=model_name,
             )
             if loaded is not None:
-                logger(f"   Warm start: loaded embedding vectors from {cache_path}")
+                logger(f"   Warm start: loaded embedding vectors from {warm_path}")
                 if telemetry is not None:
                     telemetry["cache_mode"] = "warm"
                 return loaded

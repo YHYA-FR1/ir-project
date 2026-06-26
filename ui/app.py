@@ -219,6 +219,131 @@ def _render_search_tab() -> None:
             _render_result_card(result, st.session_state.doc_map)
 
 
+def _render_evaluation_dashboard_tab() -> None:
+    """Read-only dashboard over saved ``results/metrics`` artifacts."""
+    import streamlit as st
+
+    st.subheader("📊 Evaluation Analysis Dashboard")
+    st.caption("Loads saved evaluation JSON/CSV from results/metrics — no re-run.")
+
+    try:
+        from ui.evaluation_dashboard import build_dashboard_payload, load_all_evaluation_results
+    except ImportError as exc:
+        st.error(f"Dashboard dependencies missing: {exc}")
+        return
+
+    try:
+        payload = build_dashboard_payload()
+        frame = load_all_evaluation_results()
+    except RuntimeError as exc:
+        st.error(str(exc))
+        return
+
+    overview = payload.get("overview", {})
+    if overview.get("run_count", 0) == 0:
+        st.info("No evaluation artifacts found under results/metrics/.")
+        return
+
+    c1, c2, c3, c4 = st.columns(4)
+    best = overview.get("best_ndcg") or {}
+    c1.metric("Runs loaded", overview.get("run_count", 0))
+    c2.metric("Best NDCG@10", f"{best.get('ndcg_at_10', 0):.4f}")
+    c3.metric("BM25 baseline NDCG@10", overview.get("bm25_baseline_ndcg") or "—")
+    c4.metric("Dataset", overview.get("dataset_name") or "—")
+
+    import json
+
+    import plotly.io as pio
+
+    dash_tabs = st.tabs(
+        ["Overview", "Model Comparison", "PRF Analysis", "Hybrid Analysis", "Tradeoff Analysis"]
+    )
+
+    charts = payload.get("charts", {})
+
+    with dash_tabs[0]:
+        col_a, col_b = st.columns(2)
+        with col_a:
+            if charts.get("map_bar"):
+                st.plotly_chart(
+                    pio.from_json(json.dumps(charts["map_bar"])),
+                    use_container_width=True,
+                )
+        with col_b:
+            if charts.get("ndcg_bar"):
+                st.plotly_chart(
+                    pio.from_json(json.dumps(charts["ndcg_bar"])),
+                    use_container_width=True,
+                )
+
+    with dash_tabs[1]:
+        st.dataframe(
+            frame.sort_values("ndcg_at_k", ascending=False)[
+                [
+                    "display_label",
+                    "map_at_k",
+                    "ndcg_at_k",
+                    "precision_at_k",
+                    "recall_at_k",
+                    "query_latency_avg_ms",
+                ]
+            ].rename(
+                columns={
+                    "display_label": "Model",
+                    "map_at_k": "MAP@10",
+                    "ndcg_at_k": "NDCG@10",
+                    "precision_at_k": "Precision@10",
+                    "recall_at_k": "Recall@10",
+                    "query_latency_avg_ms": "Avg latency (ms)",
+                }
+            ),
+            use_container_width=True,
+            hide_index=True,
+        )
+        col_a, col_b = st.columns(2)
+        with col_a:
+            if charts.get("map_bar"):
+                st.plotly_chart(
+                    pio.from_json(json.dumps(charts["map_bar"])),
+                    use_container_width=True,
+                )
+        with col_b:
+            if charts.get("ndcg_bar"):
+                st.plotly_chart(
+                    pio.from_json(json.dumps(charts["ndcg_bar"])),
+                    use_container_width=True,
+                )
+
+    with dash_tabs[2]:
+        if charts.get("prf_impact"):
+            st.plotly_chart(
+                pio.from_json(json.dumps(charts["prf_impact"])),
+                use_container_width=True,
+            )
+        else:
+            st.info("No paired PRF / non-PRF TF-IDF or BM25 runs found.")
+
+    with dash_tabs[3]:
+        if charts.get("hybrid_ablation"):
+            st.plotly_chart(
+                pio.from_json(json.dumps(charts["hybrid_ablation"])),
+                use_container_width=True,
+            )
+        else:
+            st.info("Hybrid ablation data not available (need hybrid_mode + fusion_type).")
+
+    with dash_tabs[4]:
+        metric = st.radio("Quality metric", ["NDCG@10", "MAP@10"], horizontal=True)
+        chart_key = "tradeoff_ndcg" if metric == "NDCG@10" else "tradeoff_map"
+        if charts.get(chart_key):
+            st.plotly_chart(
+                pio.from_json(json.dumps(charts[chart_key])),
+                use_container_width=True,
+            )
+        else:
+            st.info("Latency telemetry not found in saved artifacts.")
+
+
 def _render_evaluation_tab() -> None:
     st.subheader("تقييم سريع")
     st.caption("تشغيل مقاييس Precision@K · Recall · MAP · nDCG على شريحة استعلامات")
@@ -324,13 +449,16 @@ def main() -> None:
     st.title("نظام استرجاع المعلومات")
     st.caption("Touché 2020 v2 · TF-IDF · BM25 · Embeddings · Hybrid")
 
-    tab_search, tab_eval = st.tabs(["بحث", "تقييم"])
+    tab_search, tab_eval, tab_dashboard = st.tabs(["بحث", "تقييم", "📊 Evaluation Dashboard"])
 
     with tab_search:
         _render_search_tab()
 
     with tab_eval:
         _render_evaluation_tab()
+
+    with tab_dashboard:
+        _render_evaluation_dashboard_tab()
 
 
 if __name__ == "__main__":

@@ -32,6 +32,7 @@ from runtime.prf_mode import (
     build_prf_context_for_model,
     format_prf_skip_note,
     refinement_config_with_prf,
+    resolve_doc_text_from_map,
 )
 from search_engine.search_service import SearchEngine
 from utils.schemas import Document, Qrels, Query, RunResults
@@ -267,8 +268,8 @@ class BenchmarkRunner:
                 prf_context = build_prf_context_for_model(
                     model_name=model,
                     retriever=retriever,
-                    documents=doc_map,
                     preprocessing=preprocessing,
+                    resolve_doc_text=resolve_doc_text_from_map(doc_map),
                 )
 
         for query in queries:

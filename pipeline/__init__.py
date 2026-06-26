@@ -11,6 +11,7 @@ from pipeline.prf_orchestration import (
     PRFOrchestrationResult,
     build_idf_weights_from_retriever,
     enrich_prf_context,
+    enrich_prf_context_query_scope,
     execute_prf_second_pass,
     orchestrate_prf_search,
     search_results_to_feedback_documents,

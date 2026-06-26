@@ -120,18 +120,20 @@ class EmbeddingRetriever(BaseRetriever):
             self._profile = _LegacyPreparerAdapter(text_preparer)
         else:
             self._profile = EmbeddingLightProfile(EmbeddingTextPreparer())
-        self._doc_texts = [self._profile.process_document(doc.text) for doc in documents]
         self._embedding_model_name = model_name or config.EMBEDDING_MODEL_NAME
         self._encoder: TextEncoder | Callable[[list[str]], np.ndarray] | None = encoder
         self._doc_vectors: np.ndarray | None = None
         self._doc_prepare_count = len(documents)
 
         if doc_vectors is not None:
+            self._doc_texts = []
             self._doc_vectors = np.asarray(doc_vectors, dtype=float)
-        elif self._doc_texts:
-            self._doc_vectors = np.asarray(self._encode(self._doc_texts), dtype=float)
         else:
-            self._doc_vectors = np.empty((0, 0), dtype=float)
+            self._doc_texts = [self._profile.process_document(doc.text) for doc in documents]
+            if self._doc_texts:
+                self._doc_vectors = np.asarray(self._encode(self._doc_texts), dtype=float)
+            else:
+                self._doc_vectors = np.empty((0, 0), dtype=float)
 
     @property
     def text_profile(self) -> EmbeddingTextProfile:

@@ -4,6 +4,8 @@ scikit-learn
 rank-bm25
 sentence-transformers
 streamlit
+pandas
+plotly
 nltk
 pytest
 fastapi
